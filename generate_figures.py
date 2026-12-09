@@ -1084,11 +1084,10 @@ def plot_figure_4_Unitary_E_I_Breakdown():
         ax.spines['right'].set_visible(False)
         ax.set_ylim(bottom=0)
 
-    # Sync all three y-axes for Row 3 (Excitation)
-    ymax_r3 = max(ax.get_ylim()[1] for ax in axs_row3)
+    # Row 3 (Excitation): Manual ylim and yticks matching manuscript layout
     for ax in axs_row3:
-        ax.set_ylim(0, ymax_r3)
-        apply_clean_yticks(ax)
+        ax.set_ylim(0, 17.5)
+        ax.set_yticks([0, 4, 8, 12, 16])
 
     ## ROW 4: Estimated GABAA Inhibition Amplitude at ISI=300 (absolute value)
     axs_row4 = []
