@@ -1598,21 +1598,28 @@ def get_vm_and_rin_from_test_pulses(data_dir, master_df=None,
                                     vm_rest_threshold=-40,
                                     pulse_amp_pA=-50,
                                     pulse_amp_tolerance_pA=10,
-                                    min_pulse_samples=500):
+                                    min_pulse_samples=500,
+                                    max_baseline_sweeps=5):
     """
     Compute Resting Membrane Potential (Vm_rest) and Input Resistance (Rin)
-    from the SAME test-pulse sweeps in each cell's pkl file.
+    from the SAME pre-drug baseline test-pulse sweeps in each cell's pkl file.
 
-    Both metrics are derived from the identical set of sweeps, guaranteeing
-    that Vm and Rin describe the same recording epoch.
+    Both metrics are derived from the identical set of initial baseline sweeps
+    (before any drug application or late-session whole-cell rundown).
 
     Strategy
     --------
-    For every sweep in the pkl, inspect `stim_command` for a sustained
-    negative current step (test pulse) near `pulse_amp_pA`.  If found:
+    Iterate chronologically through each cell's sweeps and stop immediately upon
+    the first pharmacological/drug sweep so unlabeled post-drug wash-in/washout
+    sweeps can never contaminate baseline Rin. For each pre-drug sweep containing
+    a hyperpolarizing test pulse near `pulse_amp_pA` (preferring standard
+    100–150 ms test pulses; falling back to longer 500 ms steps only if a cell
+    has no ≤200 ms test pulses):
       - Vm_rest  = mean voltage of the 50 ms pre-pulse baseline  (mV)
       - Rin      = (delta_Vm_steady / |pulse_amp|) * 1000         (MOhm)
-    Then average both across all valid test-pulse sweeps for the cell.
+                   using the steady-state 60–98 ms window of the step.
+    Average across the first `max_baseline_sweeps` (default 5) valid pre-drug
+    sweeps per cell.
 
     Parameters
     ----------
@@ -1622,6 +1629,7 @@ def get_vm_and_rin_from_test_pulses(data_dir, master_df=None,
     pulse_amp_pA          : float - expected test-pulse amplitude (default -50 pA)
     pulse_amp_tolerance_pA: float - tolerance around expected amplitude (pA)
     min_pulse_samples     : int   - min consecutive samples at pulse level
+    max_baseline_sweeps   : int   - max initial pre-drug sweeps to average (default 5; None = all)
 
     Returns
     -------
@@ -1647,18 +1655,20 @@ def get_vm_and_rin_from_test_pulses(data_dir, master_df=None,
         except Exception:
             continue
 
-        vm_list  = []
-        rin_list = []
-        _drug_keywords = ('gabazine', 'ml297', 'ml-297', 'etx', 'baclofen',
-                          'tertiapin', 'cgp', 'quinidine', 'ttx', 'apv', 'nbqx')
+        short_vm_list, short_rin_list = [], []
+        long_vm_list,  long_rin_list  = [], []
+        _drug_keywords = ('gabazine', 'ml297', 'ml-297', 'ml 297', 'etx', 'ethosuximide',
+                          'baclofen', 'tertiapin', 'tpq', 'cgp', 'quinidine',
+                          'ttx', 'apv', 'ap5', 'nbqx', 'cnqx', 'dnqx', 'dmso')
 
         for _, row in df.iterrows():
-            # Skip pharmacological/drug sweeps when measuring baseline passive input resistance
+            # Stop immediately at the first pharmacological/drug sweep so unlabeled
+            # post-drug wash-in/washout sweeps cannot contaminate baseline Rin
             md = row.get('stimulus_metadata_dict', None)
             if isinstance(md, dict):
                 cond_str = str(md.get('condition', '')).lower()
                 if any(dk in cond_str for dk in _drug_keywords):
-                    continue
+                    break
 
             sweep_raw = row.get('sweep', None)
             sc_raw    = row.get('stim_command', None)
@@ -1700,22 +1710,23 @@ def get_vm_and_rin_from_test_pulses(data_dir, master_df=None,
                 continue
                 
             pulse_len_ms = pulse_len_samples * dt_ms
-            # Accept any test pulse of at least 90 ms duration (handles both 100ms and 150ms steps)
+            # Accept any test pulse of at least 90 ms duration (handles 100ms, 150ms, and fallback 500ms steps)
             if pulse_len_ms < 90:
                 continue
 
             detected_amp = float(np.median(sc[p_start:p_end + 1]))
 
-            # --- Vm_rest: mean of pre-pulse baseline (start to 5 ms before pulse) ---
+            # --- Vm_rest: mean of 50 ms pre-pulse baseline (ending 5 ms before pulse) ---
             baseline_end = max(0, p_start - int(5 / dt_ms))
             if baseline_end < 5:
                 continue
-            vm_rest = float(np.mean(sweep[0:baseline_end]))
+            baseline_start = max(0, baseline_end - int(50.0 / dt_ms))
+            vm_rest = float(np.mean(sweep[baseline_start:baseline_end]))
 
             if vm_rest >= vm_rest_threshold:   # exclude depolarised / unhealthy cells
                 continue
 
-            # --- Rin: steady-state voltage deflection (60-98 ms of the 100 ms pulse) ---
+            # --- Rin: steady-state voltage deflection (60-98 ms after step onset) ---
             p_end_calc = min(p_end, p_start + int(100.0 / dt_ms) - 1)
             ss_start   = p_start + int(60.0 / dt_ms)
             ss_end     = min(p_end_calc, p_start + int(98.0 / dt_ms))
@@ -1728,11 +1739,27 @@ def get_vm_and_rin_from_test_pulses(data_dir, master_df=None,
                 continue
             rin = (delta_v / detected_amp) * 1000.0   # MOhm
 
-            if rin <= 0:   # sanity check (negative pulse -> negative delta -> positive Rin); >400 MOhm excluded at cell level
+            if rin <= 0:   # require hyperpolarization (negative pulse -> negative delta -> positive Rin); >400 MOhm excluded at cell level
                 continue
 
-            vm_list.append(vm_rest)
-            rin_list.append(rin)
+            if pulse_len_ms <= 200:
+                short_vm_list.append(vm_rest)
+                short_rin_list.append(rin)
+                if max_baseline_sweeps is not None and len(short_rin_list) >= max_baseline_sweeps:
+                    break
+            else:
+                long_vm_list.append(vm_rest)
+                long_rin_list.append(rin)
+
+        # Prefer standard 100-150 ms test pulses; fall back to 500 ms steps only if none exist
+        if len(short_rin_list) > 0:
+            vm_list, rin_list = short_vm_list, short_rin_list
+        else:
+            vm_list, rin_list = long_vm_list, long_rin_list
+
+        if max_baseline_sweeps is not None and len(rin_list) > max_baseline_sweeps:
+            vm_list  = vm_list[:max_baseline_sweeps]
+            rin_list = rin_list[:max_baseline_sweeps]
 
         if len(rin_list) > 0:
             results[cell_id] = {
@@ -1742,7 +1769,7 @@ def get_vm_and_rin_from_test_pulses(data_dir, master_df=None,
             }
 
     n_sweeps_total = sum(v['n_sweeps'] for v in results.values())
-    print(f"  [Test-pulse Vm/Rin] {len(results)} cells, {n_sweeps_total} sweeps used")
+    print(f"  [Test-pulse Vm/Rin] {len(results)} cells, {n_sweeps_total} pre-drug baseline sweeps used (max {max_baseline_sweeps}/cell)")
     return results
 
 def calculate_input_resistance_from_test_pulse(trace, sampling_rate=20000, 

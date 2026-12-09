@@ -512,11 +512,12 @@ def plot_figure_2_physiology():
     ax_c_bar = fig.add_subplot(gs_C[1, :])
     if df_ap_ahp is not None and 'decay_area' in df_ap_ahp.columns:
         plot_bar_scatter(ax_c_bar, df_ap_ahp, 'Genotype', 'decay_area',
-                         'Genotype', order=['WT', 'I80T/+'], ymin=0, ymax=8)
+                         'Genotype', order=['WT', 'I80T/+'], ymin=0, ymax=4)
         ax_c_bar.set_ylabel('AHP Area\n(mV·s)', fontsize=7)
         ax_c_bar.set_title('AHP Decay', fontsize=8)
         ax_c_bar.set_box_aspect(1)
-        ax_c_bar.set_ylim(0, 6)
+        ax_c_bar.set_ylim(0, 4)
+        ax_c_bar.set_yticks([0, 1, 2, 3, 4])
         if df_stats is not None:
             annotate_from_stats(ax_c_bar, df_stats, "Fig 2E", "AHP Decay",
                                 x1=0, x2=1,
