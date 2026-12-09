@@ -1110,13 +1110,10 @@ def plot_figure_4_Unitary_E_I_Breakdown():
         ax.spines['right'].set_visible(False)
         ax.set_ylim(bottom=0)
 
-    # Row 4 (Panel D): Manual ylim and yticks per column
-    axs_row4[0].set_ylim(0, 20)
-    axs_row4[0].set_yticks([0, 5, 10, 15, 20])
-    axs_row4[1].set_ylim(0, 10)
-    axs_row4[1].set_yticks([0, 2, 4, 6, 8, 10])
-    axs_row4[2].set_ylim(0, 10)
-    axs_row4[2].set_yticks([0, 2, 4, 6, 8, 10])
+    # Row 4 (Panel D): Sync all three columns to 0-10.5 (ticks 0, 2, 4, 6, 8, 10)
+    for ax in axs_row4:
+        ax.set_ylim(0, 10.5)
+        ax.set_yticks([0, 2, 4, 6, 8, 10])
 
     ## ROW 5: GABAB Decay Area at ISI=300 (absolute value)
     axs_row5 = []
