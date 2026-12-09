@@ -11,6 +11,10 @@ import os, sys, pickle
 import numpy as np
 import pandas as pd
 from analysis_utils import filter_master_df_by_inclusion, calculate_GABAB_area
+try:
+    import box_utils
+except ImportError:
+    box_utils = None
 
 
 def rename_genotype(df):
@@ -24,15 +28,53 @@ def rename_genotype(df):
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
 
+    # 0. Paper Version Selection ---------------------------------------------
+    if len(sys.argv) > 1 and sys.argv[1].strip().lower() in ('1', 'original', '2', 'revisions'):
+        arg = sys.argv[1].strip().lower()
+        paper_version = 'Original' if arg in ('1', 'original') else 'Revisions'
+    else:
+        print("=" * 70)
+        print("SELECT PAPER VERSION")
+        print("=" * 70)
+        print("  [1] Original  — Process original paper data")
+        print("  [2] Revisions — Process revision experiment data")
+        while True:
+            choice = input("\nEnter 1 or 2: ").strip()
+            if choice in ('1', '2'):
+                break
+            print("❌ Invalid choice. Enter 1 or 2.")
+        paper_version = 'Original' if choice == '1' else 'Revisions'
+    print(f"\n✓ Selected: {paper_version}\n")
+
     # 1. Master DF -----------------------------------------------------------
-    if not os.path.exists('master_df.csv'):
+    master_df_path, master_df_source = (
+        box_utils.get_master_df_path() if box_utils is not None
+        else ('master_df.csv', 'current directory') if os.path.exists('master_df.csv')
+        else (None, None)
+    )
+    if not master_df_path:
         print("❌ master_df.csv not found."); sys.exit(1)
-    master_df = pd.read_csv('master_df.csv', low_memory=False)
+    print(f"✓ Found Master DF in {master_df_source}.")
+    master_df = pd.read_csv(master_df_path, low_memory=False)
     master_df = filter_master_df_by_inclusion(master_df)
-    print(f"✓ Master DF loaded: {len(master_df)} included cells.")
+
+    # Filter by Paper Version
+    if 'Paper Version' in master_df.columns:
+        master_df = master_df[master_df['Paper Version'].astype(str).str.strip() == paper_version].copy()
+        print(f"✓ Filtered to '{paper_version}': {len(master_df)} included cells.")
+    else:
+        print(f"⚠ 'Paper Version' column not found — using all {len(master_df)} included cells.")
+
+    # Set output directory based on paper version
+    if paper_version == 'Revisions':
+        ei_data_dir = 'paper_data/Paper_Revision_data/E_I_data'
+        output_dir = 'paper_data/Paper_Revision_data/gabab_analysis'
+    else:
+        ei_data_dir = 'paper_data/E_I_data'
+        output_dir = 'paper_data/gabab_analysis'
 
     # 2. Load E_I traces pkl ------------------------------------------------
-    ei_pkl = 'paper_data/E_I_data/E_I_traces_for_plotting.pkl'
+    ei_pkl = os.path.join(ei_data_dir, 'E_I_traces_for_plotting.pkl')
     if not os.path.exists(ei_pkl):
         print(f"❌ {ei_pkl} not found."); sys.exit(1)
 
@@ -42,17 +84,23 @@ if __name__ == "__main__":
     ei_df = pd.DataFrame(raw) if isinstance(raw, dict) else raw
     print(f"✓ E_I traces loaded: {len(ei_df)} rows.")
 
+    # Filter E_I traces to only include cells in the version-filtered master_df
+    revision_cell_ids = set(master_df['Cell_ID'].astype(str))
+    ei_df = ei_df[ei_df['Cell_ID'].astype(str).isin(revision_cell_ids)].copy()
+    print(f"  After Cell_ID filter: {len(ei_df)} rows.")
+
     # 3. Filter ISI = 300 (unitary) -----------------------------------------
     uni = ei_df[ei_df['ISI'] == 300].copy()
     print(f"  ISI=300 rows: {len(uni)}")
 
     # drug_col_map: label → column in pkl
     drug_col_map = {
-        'ML297': 'Gabazine + ML297_Trace',
-        'ETX':   'Gabazine + ETX_Trace',
+        'ML297':       'Gabazine + ML297_Trace',
+        'ETX':         'Gabazine + ETX_Trace',
+        'Tertiapin-Q': 'Gabazine + Tertiapin_Trace',
+        'CGP':         'Gabazine + CGP_Trace',
     }
 
-    output_dir = 'paper_data/gabab_analysis'
     os.makedirs(output_dir, exist_ok=True)
 
     # 4. Build paired delta CSV & trace export dict -------------------------
@@ -66,6 +114,11 @@ if __name__ == "__main__":
 
     print("\n--- Paired N-counts ---")
     for drug_label, drug_col in drug_col_map.items():
+        # Skip drugs whose trace column doesn't exist in this dataset
+        if drug_col not in uni.columns:
+            print(f"  ⚠ {drug_label}: column '{drug_col}' not in traces — skipping.")
+            continue
+
         for pathway in ['Perforant', 'Schaffer']:
             sub = uni[(uni['Pathway'] == pathway)].copy()
 
@@ -110,11 +163,33 @@ if __name__ == "__main__":
     # 5. Save -----------------------------------------------------------------
     df_delta = pd.DataFrame(delta_rows)
     print(f"\n  Total paired delta rows: {len(df_delta)}")
-    print(df_delta.groupby(['Drug', 'Pathway', 'Genotype']).size().reset_index(name='n').to_string())
+    summary_cols = ['Delta_GABAB_Area', 'Pre_GABAB_Area', 'Post_GABAB_Area']
+    summary = (df_delta.groupby(['Drug', 'Pathway', 'Genotype'])[summary_cols]
+               .agg(['count', 'mean', 'sem']))
+    summary = summary.drop(columns=[(c, 'count') for c in summary_cols[1:]])  # one n per group
+    summary = summary.rename(columns={'count': 'n'}, level=1)
+    print("\n  GABAB area per group (n, mean, SEM):")
+    print(summary.round(4).to_string())
 
     delta_path = os.path.join(output_dir, 'GIRK_Unitary_GABAB_Deltas.csv')
     df_delta.to_csv(delta_path, index=False)
     print(f"\n✓ Exported Unitary GABAB Deltas to: {delta_path}")
+
+    # Dedicated CGP GABAB validation export (for Supplemental Figure 10)
+    df_cgp = df_delta[df_delta['Drug'] == 'CGP'].copy()
+    if not df_cgp.empty:
+        df_cgp['Animal'] = df_cgp['Cell_ID'].astype(str).str.replace(r'_c\d+$', '', regex=True)
+        df_cgp['Pre_Abs_GABAB_Area'] = df_cgp['Pre_GABAB_Area'].abs()
+        df_cgp['Post_Abs_GABAB_Area'] = df_cgp['Post_GABAB_Area'].abs()
+        df_cgp['Delta_Abs_GABAB_Area'] = df_cgp['Post_Abs_GABAB_Area'] - df_cgp['Pre_Abs_GABAB_Area']
+        df_cgp['Pct_Reduction'] = np.where(
+            df_cgp['Pre_Abs_GABAB_Area'] > 0,
+            100.0 * (df_cgp['Pre_Abs_GABAB_Area'] - df_cgp['Post_Abs_GABAB_Area']) / df_cgp['Pre_Abs_GABAB_Area'],
+            np.nan
+        )
+        cgp_path = os.path.join(output_dir, 'CGP_GABAB_Validation.csv')
+        df_cgp.to_csv(cgp_path, index=False)
+        print(f"✓ Exported CGP GABAB Validation to: {cgp_path} ({len(df_cgp)} rows)")
 
     traces_path = os.path.join(output_dir, 'Figure7_Unitary_Traces.pkl')
     with open(traces_path, 'wb') as f:

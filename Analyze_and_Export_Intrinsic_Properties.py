@@ -69,7 +69,24 @@ if __name__ == "__main__":
                 break
             print("❌ File not found. Try again.")
 
+    print("=" * 60)
+    print("Which version of the paper are you analyzing?")
+    print("  [1] Original")
+    print("  [2] Revisions")
+    print("=" * 60)
+    
+    choice = input("Enter 1 or 2 (default=1): ").strip()
+    if choice == '2':
+        paper_version = "Revisions"
+        final_output_path = 'paper_data/Paper_Revision_data/Physiology_Analysis/intrinsic_properties.csv'
+    else:
+        paper_version = "Original"
+        final_output_path = 'paper_data/Physiology_Analysis/intrinsic_properties.csv'
+
     master_df_raw = pd.read_csv(master_df_path, low_memory=False)
+    if 'Paper Version' in master_df_raw.columns:
+        master_df_raw = master_df_raw[master_df_raw['Paper Version'].astype(str).str.strip() == paper_version].copy()
+
 
     # --- CRITICAL STEP: FILTER FOR GENERAL INCLUSION ("YES") ---
     # We filter only for "Yes" here so we get Input Res, Vm, Access for ALL valid cells.
@@ -222,7 +239,85 @@ if __name__ == "__main__":
     # =========================================================================
     # STEP 8 — Save
     # =========================================================================
-    final_output_path = 'paper_data/Physiology_Analysis/intrinsic_properties.csv'
     os.makedirs(os.path.dirname(final_output_path), exist_ok=True)
     intrinsic_df.to_csv(final_output_path, index=False)
     print(f"\n✓ Analysis complete. Data exported to: {final_output_path}")
+
+    # =========================================================================
+    # STEP 9 — Revisions: Tertiapin Paired Input Resistance
+    # =========================================================================
+    if paper_version == "Revisions":
+        print("\nExtracting Paired Tertiapin Input Resistance...")
+        def get_rin_for_sweep(sweep_raw, sc_raw, acq_freq=20000):
+            pulse_amp_pA, pulse_amp_tolerance_pA, min_pulse_samples = -50, 10, 500
+            dt_ms = 1000.0 / acq_freq
+            try:
+                sweep = np.array(sweep_raw, dtype=float)
+                sc = np.array(sc_raw[0] if isinstance(sc_raw, (list, tuple)) else sc_raw, dtype=float)
+                at_pulse = np.abs(sc - pulse_amp_pA) < pulse_amp_tolerance_pA
+                runs, in_run, run_start = [], False, 0
+                for idx in range(len(at_pulse)):
+                    if at_pulse[idx] and not in_run:
+                        in_run, run_start = True, idx
+                    elif not at_pulse[idx] and in_run:
+                        in_run = False
+                        runs.append((run_start, idx - 1))
+                if in_run: runs.append((run_start, len(at_pulse) - 1))
+                if not runs: return None
+                p_start, p_end = max(runs, key=lambda r: r[1] - r[0])
+                if (p_end - p_start + 1) < min_pulse_samples: return None
+                detected_amp = float(np.median(sc[p_start:p_end + 1]))
+                baseline_end = max(0, p_start - int(5 / dt_ms))
+                if baseline_end < 5: return None
+                vm_rest = float(np.mean(sweep[0:baseline_end]))
+                p_end_calc = min(p_end, p_start + int(100.0 / dt_ms) - 1)
+                peak_v = float(np.min(sweep[p_start:p_end_calc + 1]))
+                if detected_amp == 0: return None
+                rin = ((peak_v - vm_rest) / detected_amp) * 1000.0
+                return rin if rin > 0 else None
+            except Exception:
+                return None
+
+        results_tert = []
+        pkl_files = [f for f in os.listdir(data_path) if f.endswith('.pkl')]
+        for pkl_file in pkl_files:
+            cell_id = convert_pkl_filename_to_cell_id(pkl_file)
+            if cell_id is None or cell_id not in vm_cell_ids:
+                continue
+            try:
+                df = pd.read_pickle(os.path.join(data_path, pkl_file))
+            except Exception:
+                continue
+            if 'stim_type' not in df.columns: continue
+            ei = df[df['stim_type'].isin(['EPSP_stim', 'E_I_pulse'])]
+            
+            rin_gabazine = []
+            rin_tertiapin = []
+            for i, row in ei.iterrows():
+                cond = 'N/A'
+                if isinstance(row.get('stimulus_metadata_dict'), dict):
+                    cond = row['stimulus_metadata_dict'].get('condition', 'N/A')
+                if 'Gabazine' in cond:
+                    rin = get_rin_for_sweep(row.get('sweep', None), row.get('stim_command', None))
+                    if rin is not None:
+                        if 'Tertiapin' in cond:
+                            rin_tertiapin.append(rin)
+                        elif 'ETX' not in cond:
+                            rin_gabazine.append(rin)
+                            
+            if len(rin_gabazine) > 0 and len(rin_tertiapin) > 0:
+                results_tert.append({
+                    'Cell_ID': cell_id,
+                    'Genotype': geno_lookup.get(cell_id, 'Unknown'),
+                    'Gabazine_Rin': np.mean(rin_gabazine),
+                    'Tertiapin_Rin': np.mean(rin_tertiapin),
+                    'Delta_Rin': np.mean(rin_tertiapin) - np.mean(rin_gabazine)
+                })
+
+        out_df = pd.DataFrame(results_tert)
+        if not out_df.empty:
+            out_df = out_df.sort_values(by=['Genotype', 'Cell_ID'])
+            tert_path = os.path.join(os.path.dirname(final_output_path), 'Tertiapin_Rin.csv')
+            out_df.to_csv(tert_path, index=False)
+            print(f"✓ Found {len(out_df)} cells with paired Gabazine -> Tertiapin Input Resistance data.")
+            print(f"✓ Exported to: {tert_path}")

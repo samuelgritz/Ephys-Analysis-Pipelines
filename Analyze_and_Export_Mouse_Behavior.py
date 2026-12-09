@@ -125,11 +125,19 @@ if __name__ == "__main__":
     
     if meta_path and os.path.exists(meta_path):
         master_sex_df = pd.read_csv(meta_path)
-        master_sex_df['Animal ID'] = master_sex_df['Animal ID'].astype(str)
+        master_sex_df['Animal ID'] = master_sex_df['Animal ID'].astype(str).str.strip()
         print(f"✓ Loaded Metadata successfully.")
     else:
         print("❌ Metadata missing. Cannot proceed with Sex merging.")
         sys.exit(1)
+
+    # Normalize Cage IDs / typos from 10/31/2024 cohort to canonical Mouse IDs before Sex merge
+    CAGE_TO_MOUSE_ID = {
+        '322582': '655/2-5',  # WT Male
+        '322368': '655/2-4',  # GNB1 Female
+        '322561': '655/2-6',  # typo for cage 322581 -> WT Female (655/2-6)
+        '322581': '655/2-6',  # WT Female
+    }
 
     # ==============================================================================================
     # ANALYSIS 1: MOUSE WEIGHTS
@@ -164,7 +172,7 @@ if __name__ == "__main__":
     OF_master_df = load_and_concat_behavior_files(data_path, OF_LOCOMOTION_FILES)
     
     if not OF_master_df.empty:
-        OF_master_df['Animal'] = OF_master_df['Animal'].astype(str)
+        OF_master_df['Animal'] = OF_master_df['Animal'].astype(str).str.strip().replace(CAGE_TO_MOUSE_ID)
         OF_master_df = OF_master_df.merge(master_sex_df[['Animal ID', 'Sex']], left_on='Animal', right_on='Animal ID', how='left')
         
         OF_trial1 = OF_master_df[(OF_master_df['Stage'] == 'Habituation Day 1') & (OF_master_df['Trial'] == 1)].copy()
@@ -185,7 +193,7 @@ if __name__ == "__main__":
         OF_anxiety_df = pd.read_csv(anxiety_path)
         if 'Treatment' in OF_anxiety_df.columns: OF_anxiety_df.rename(columns={'Treatment': 'Genotype'}, inplace=True)
 
-        OF_anxiety_df['Animal'] = OF_anxiety_df['Animal'].astype(str)
+        OF_anxiety_df['Animal'] = OF_anxiety_df['Animal'].astype(str).str.strip().replace(CAGE_TO_MOUSE_ID)
         OF_anxiety_df = OF_anxiety_df.merge(master_sex_df[['Animal ID', 'Sex']], left_on='Animal', right_on='Animal ID', how='left')
         OF_anxiety_df = process_anxiety_ratios(OF_anxiety_df)
         

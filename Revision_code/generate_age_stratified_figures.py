@@ -101,12 +101,17 @@ def load_r_tukey_stats(metric_name, pathway="N/A"):
     row_6_9 = sub[sub["Age_Group"] == "6-9 weeks"]
     row_10_12 = sub[sub["Age_Group"] == "10-12 weeks"]
     
-    p_w1 = row_6_9["Tukey_P_WithinAge"].values[0] if len(row_6_9) > 0 else np.nan
-    p_w2 = row_10_12["Tukey_P_WithinAge"].values[0] if len(row_10_12) > 0 else np.nan
-    p_wt_age = sub["Tukey_P_WT_Age"].values[0] if "Tukey_P_WT_Age" in sub.columns else np.nan
-    p_mut_age = sub["Tukey_P_Mutant_Age"].values[0] if "Tukey_P_Mutant_Age" in sub.columns else np.nan
+    p_int = sub["ANOVA_P_Interaction"].values[0] if "ANOVA_P_Interaction" in sub.columns else np.nan
+    col_w = "LME_Emmeans_P_WithinAge" if "LME_Emmeans_P_WithinAge" in sub.columns else "Tukey_P_WithinAge"
+    col_wt = "LME_Emmeans_P_WT_Age" if "LME_Emmeans_P_WT_Age" in sub.columns else "Tukey_P_WT_Age"
+    col_mut = "LME_Emmeans_P_Mutant_Age" if "LME_Emmeans_P_Mutant_Age" in sub.columns else "Tukey_P_Mutant_Age"
+    p_w1 = row_6_9[col_w].values[0] if len(row_6_9) > 0 else np.nan
+    p_w2 = row_10_12[col_w].values[0] if len(row_10_12) > 0 else np.nan
+    p_wt_age = sub[col_wt].values[0] if col_wt in sub.columns else np.nan
+    p_mut_age = sub[col_mut].values[0] if col_mut in sub.columns else np.nan
     
     return {
+        "p_int": p_int,
         "p_w1": p_w1,
         "p_w2": p_w2,
         "p_wt_age": p_wt_age,
@@ -175,62 +180,44 @@ def plot_age_stratified_clean(ax, df, val_col, title, ylabel, metric_name="", pa
     ax.plot([0.0, 0.8], [-0.11, -0.11], color="black", lw=1.0, clip_on=False, transform=ax.get_xaxis_transform())
     ax.plot([2.2, 3.0], [-0.11, -0.11], color="black", lw=1.0, clip_on=False, transform=ax.get_xaxis_transform())
 
-    # --- TUKEY HSD POST-HOC STATISTICAL ANNOTATIONS ---
+    # --- LME INTERACTION-GATED POST-HOC ANNOTATIONS (ONLY draw if G:Age p < 0.05 AND emmeans p < 0.05) ---
     tuk_stats = load_r_tukey_stats(metric_name if metric_name else title, pathway)
-    if tuk_stats is not None:
-        p_w1 = tuk_stats["p_w1"]
-        p_w2 = tuk_stats["p_w2"]
-        p_wt_age = tuk_stats["p_wt_age"]
-        p_mut_age = tuk_stats["p_mut_age"]
-    else:
-        # Scipy / Mann-Whitney fallback
-        _, p_w1 = stats.mannwhitneyu(data_dict[("WT", "6-9 weeks")], data_dict[("I80T/+", "6-9 weeks")]) if len(data_dict[("WT", "6-9 weeks")])>0 and len(data_dict[("I80T/+", "6-9 weeks")])>0 else (None, np.nan)
-        _, p_w2 = stats.mannwhitneyu(data_dict[("WT", "10-12 weeks")], data_dict[("I80T/+", "10-12 weeks")]) if len(data_dict[("WT", "10-12 weeks")])>0 and len(data_dict[("I80T/+", "10-12 weeks")])>0 else (None, np.nan)
-        _, p_wt_age = stats.mannwhitneyu(data_dict[("WT", "6-9 weeks")], data_dict[("WT", "10-12 weeks")]) if len(data_dict[("WT", "6-9 weeks")])>0 and len(data_dict[("WT", "10-12 weeks")])>0 else (None, np.nan)
-        _, p_mut_age = stats.mannwhitneyu(data_dict[("I80T/+", "6-9 weeks")], data_dict[("I80T/+", "10-12 weeks")]) if len(data_dict[("I80T/+", "6-9 weeks")])>0 and len(data_dict[("I80T/+", "10-12 weeks")])>0 else (None, np.nan)
+    p_int = tuk_stats["p_int"] if tuk_stats is not None else np.nan
+    int_sig = pd.notna(p_int) and p_int < 0.05
+    p_w1 = tuk_stats["p_w1"] if int_sig else np.nan
+    p_w2 = tuk_stats["p_w2"] if int_sig else np.nan
+    p_wt_age = tuk_stats["p_wt_age"] if int_sig else np.nan
+    p_mut_age = tuk_stats["p_mut_age"] if int_sig else np.nan
 
     if not is_negative:
-        # Level 1: Within-Age Genotype Brackets (Tukey HSD)
-        y_l1 = y_max_data * 1.08
-        ax.plot([0.0, 0.8], [y_l1, y_l1], color="black", lw=0.8)
-        ax.text(0.4, y_l1 * 1.01, f"{p_to_sig(p_w1)} (p={p_w1:.3f})" if pd.notna(p_w1) else "ns", ha="center", va="bottom", fontsize=6)
-        
-        ax.plot([2.2, 3.0], [y_l1, y_l1], color="black", lw=0.8)
-        ax.text(2.6, y_l1 * 1.01, f"{p_to_sig(p_w2)} (p={p_w2:.3f})" if pd.notna(p_w2) else "ns", ha="center", va="bottom", fontsize=6)
-        
-        # Level 2: WT Across-Age Bracket (Tukey HSD)
-        y_l2 = y_max_data * 1.26
-        ax.plot([0.0, 2.2], [y_l2, y_l2], color="#0072B2", lw=0.8, ls="--")
-        ax.text(1.1, y_l2 * 1.01, f"WT Age: {p_to_sig(p_wt_age)} (p={p_wt_age:.3f})" if pd.notna(p_wt_age) else "WT Age: ns", ha="center", va="bottom", fontsize=6, color="#0072B2")
-        
-        # Level 3: I80T/+ Across-Age Bracket (Tukey HSD)
-        y_l3 = y_max_data * 1.44
-        ax.plot([0.8, 3.0], [y_l3, y_l3], color="#D55E00", lw=0.8, ls="--")
-        ax.text(1.9, y_l3 * 1.01, f"I80T/+ Age: {p_to_sig(p_mut_age)} (p={p_mut_age:.3f})" if pd.notna(p_mut_age) else "I80T/+ Age: ns", ha="center", va="bottom", fontsize=6, color="#D55E00")
-        
-        ax.set_ylim(bottom=0, top=y_max_data * 1.68)
+        if pd.notna(p_w1) and p_w1 < 0.05:
+            y_l1 = y_max_data * 1.08
+            ax.plot([0.0, 0.8], [y_l1, y_l1], color="black", lw=0.8)
+            ax.text(0.4, y_l1 * 1.01, p_to_sig(p_w1), ha="center", va="bottom", fontsize=8, fontweight="bold")
+        if pd.notna(p_w2) and p_w2 < 0.05:
+            y_l1 = y_max_data * 1.08
+            ax.plot([2.2, 3.0], [y_l1, y_l1], color="black", lw=0.8)
+            ax.text(2.6, y_l1 * 1.01, p_to_sig(p_w2), ha="center", va="bottom", fontsize=8, fontweight="bold")
+        if pd.notna(p_wt_age) and p_wt_age < 0.05:
+            y_l2 = y_max_data * 1.22
+            ax.plot([0.0, 2.2], [y_l2, y_l2], color="#0072B2", lw=0.8, ls="--")
+            ax.text(1.1, y_l2 * 1.01, p_to_sig(p_wt_age), ha="center", va="bottom", fontsize=8, color="#0072B2", fontweight="bold")
+        if pd.notna(p_mut_age) and p_mut_age < 0.05:
+            y_l3 = y_max_data * 1.36
+            ax.plot([0.8, 3.0], [y_l3, y_l3], color="#D55E00", lw=0.8, ls="--")
+            ax.text(1.9, y_l3 * 1.01, p_to_sig(p_mut_age), ha="center", va="bottom", fontsize=8, color="#D55E00", fontweight="bold")
+        ax.set_ylim(bottom=0, top=y_max_data * (1.50 if int_sig else 1.18))
     else:
         abs_min = abs(y_min_data)
-        
-        # Level 1: Within-Age Genotype Brackets
-        y_l1 = 0.05 * abs_min
-        ax.plot([0.0, 0.8], [y_l1, y_l1], color="black", lw=0.8)
-        ax.text(0.4, y_l1 + 0.02 * abs_min, f"{p_to_sig(p_w1)} (p={p_w1:.3f})", ha="center", va="bottom", fontsize=6)
-        
-        ax.plot([2.2, 3.0], [y_l1, y_l1], color="black", lw=0.8)
-        ax.text(2.6, y_l1 + 0.02 * abs_min, f"{p_to_sig(p_w2)} (p={p_w2:.3f})", ha="center", va="bottom", fontsize=6)
-        
-        # Level 2: WT Across-Age Bracket
-        y_l2 = 0.16 * abs_min
-        ax.plot([0.0, 2.2], [y_l2, y_l2], color="#0072B2", lw=0.8, ls="--")
-        ax.text(1.1, y_l2 + 0.02 * abs_min, f"WT Age: {p_to_sig(p_wt_age)} (p={p_wt_age:.3f})", ha="center", va="bottom", fontsize=6, color="#0072B2")
-        
-        # Level 3: I80T/+ Across-Age Bracket
-        y_l3 = 0.28 * abs_min
-        ax.plot([0.8, 3.0], [y_l3, y_l3], color="#D55E00", lw=0.8, ls="--")
-        ax.text(1.9, y_l3 + 0.02 * abs_min, f"I80T/+ Age: {p_to_sig(p_mut_age)} (p={p_mut_age:.3f})", ha="center", va="bottom", fontsize=6, color="#D55E00")
-        
-        ax.set_ylim(bottom=y_min_data * 1.25, top=0.42 * abs_min)
+        if pd.notna(p_w1) and p_w1 < 0.05:
+            y_l1 = 0.05 * abs_min
+            ax.plot([0.0, 0.8], [y_l1, y_l1], color="black", lw=0.8)
+            ax.text(0.4, y_l1 + 0.02 * abs_min, p_to_sig(p_w1), ha="center", va="bottom", fontsize=8, fontweight="bold")
+        if pd.notna(p_w2) and p_w2 < 0.05:
+            y_l1 = 0.05 * abs_min
+            ax.plot([2.2, 3.0], [y_l1, y_l1], color="black", lw=0.8)
+            ax.text(2.6, y_l1 + 0.02 * abs_min, p_to_sig(p_w2), ha="center", va="bottom", fontsize=8, fontweight="bold")
+        ax.set_ylim(bottom=y_min_data * 1.25, top=0.20 * abs_min)
 
     ax.set_ylabel(ylabel, fontsize=8)
     ax.set_title(title, fontsize=8.5, pad=22, fontweight="bold")

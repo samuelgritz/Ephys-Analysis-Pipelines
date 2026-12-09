@@ -93,6 +93,12 @@ def setup_publication_style():
     plt.rcParams['axes.spines.top'] = False
     plt.rcParams['axes.spines.right'] = False
     plt.rcParams['svg.fonttype'] = 'none'
+    plt.rcParams['pdf.fonttype'] = 42
+    plt.rcParams['ps.fonttype'] = 42
+    plt.rcParams['mathtext.fontset'] = 'custom'
+    plt.rcParams['mathtext.rm'] = 'Arial'
+    plt.rcParams['mathtext.it'] = 'Arial:italic'
+    plt.rcParams['mathtext.bf'] = 'Arial:bold'
     plt.rcParams['text.usetex'] = False
     plt.rcParams['lines.linewidth'] = 1
     plt.rcParams['scatter.marker'] = 'o'
@@ -115,11 +121,12 @@ def save_current_fig(fig_name):
     if not os.path.exists(OUTPUT_FIG_DIR):
         os.makedirs(OUTPUT_FIG_DIR)
     path = os.path.join(OUTPUT_FIG_DIR, fig_name)
-    # Save in multiple formats
-    plt.savefig(path + '.pdf', bbox_inches='tight', format='pdf', dpi=300)
-    plt.savefig(path + '.svg', bbox_inches='tight', format='svg', 
-                transparent=False, dpi=300)
-    plt.savefig(path + '.png', bbox_inches='tight', dpi=300)
+    # Save in multiple formats with editable vector text (SVG fonttype='none', PDF TrueType=42)
+    with plt.rc_context({'svg.fonttype': 'none', 'pdf.fonttype': 42, 'ps.fonttype': 42}):
+        plt.savefig(path + '.pdf', bbox_inches='tight', format='pdf', dpi=300)
+        plt.savefig(path + '.svg', bbox_inches='tight', format='svg', 
+                    transparent=False, dpi=300)
+        plt.savefig(path + '.png', bbox_inches='tight', dpi=300)
     print(f"✓ Saved Figure: {fig_name} (.pdf, .svg, .png)")
     plt.close()
 
@@ -280,12 +287,12 @@ def prepare_isi_curve_data(df, max_spikes=15):
         
         if not isinstance(isis, list) or len(isis) == 0: continue
         
-        # Enumerate ISIs to get Spike Index (1st ISI, 2nd ISI...)
+        # Enumerate ISIs to get Spike Number (ISI_Times_List[0] is Spike 2 since ISI #1 is skipped)
         for i, val in enumerate(isis):
             if i >= max_spikes: break 
             data.append({
                 'Genotype': row['Genotype'],
-                'Spike_Index': i + 1,
+                'Spike_Index': i + 2,
                 'ISI_Time': val
             })
             
@@ -4220,14 +4227,13 @@ def plot_gabab_vm_change(ax, vm_csv_path, label, df_stats=None):
                 sig = bac_row.iloc[0].get('Significance', 'ns')
                 wt_vals   = df_vm[df_vm['Genotype'] == 'WT']['Voltage Change'].dropna()
                 gnb1_vals = df_vm[df_vm['Genotype'] == 'I80T/+']['Voltage Change'].dropna()
-                if len(wt_vals) > 0 and len(gnb1_vals) > 0:
+                if len(wt_vals) > 0 and len(gnb1_vals) > 0 and sig != 'ns' and sig:
                     # Values are negative (hyperpolarisation) — annotate below bars
                     y_min = min(wt_vals.mean(), gnb1_vals.mean())
                     y_pos = y_min * 1.20   # 20% below the most negative mean
                     ax.text(0.5, y_pos, sig, ha='center', va='top', fontsize=10,
                             fontweight='bold')
-                    if sig != 'ns':
-                        ax.plot([0, 1], [y_pos + 0.5, y_pos + 0.5], 'k-', lw=0.8)
+                    ax.plot([0, 1], [y_pos + 0.5, y_pos + 0.5], 'k-', lw=0.8)
     else:
         ax.text(0.5, 0.5, 'No Vm Data', ha='center', va='center')
         ax.axis('off')
@@ -5037,10 +5043,10 @@ def plot_supralinear_auc_bars_fig7(fig, gs, auc_total_df, df_stats=None, start_r
         if df_stats is not None:
              pathway_stats_name = pathway.replace('Perforant', 'ECIII').replace('Schaffer', 'CA3').replace('Both Pathways', 'Both')
              
-             # Flexible match to handle E/F renumbering (matches 'E' or 'F' in Fig 7E, Fig 7F, etc.)
+             # Match Supralinear Total AUC row specifically (avoids matching 'F' in 'Fig 7C')
              match_n = df_stats[
-                (df_stats['Comparison'].str.contains(pathway_stats_name, case=False, na=False)) & 
-                (df_stats['Figure_Panel'].astype(str).str.contains(f"{label}|F", na=False))
+                (df_stats['Comparison'].str.contains('Supralinear Total AUC', case=False, na=False)) &
+                (df_stats['Comparison'].str.contains(pathway_stats_name, case=False, na=False))
              ]
              if not match_n.empty:
                  row_n = match_n.iloc[0]
@@ -5065,10 +5071,10 @@ def plot_supralinear_auc_bars_fig7(fig, gs, auc_total_df, df_stats=None, start_r
             # Map pathway names to match stats file
             pathway_stats_name = pathway.replace('Perforant', 'ECIII').replace('Schaffer', 'CA3').replace('Both Pathways', 'Both')
             
-            # Robust match for Panel E/F (AUC)
+            # Match Supralinear Total AUC row specifically (avoids matching 'F' in 'Fig 7C')
             match_sig = df_stats[
-                (df_stats['Comparison'].str.contains(pathway_stats_name, case=False, na=False)) & 
-                (df_stats['Figure_Panel'].astype(str).str.contains(f"{label}|F", na=False))
+                (df_stats['Comparison'].str.contains('Supralinear Total AUC', case=False, na=False)) &
+                (df_stats['Comparison'].str.contains(pathway_stats_name, case=False, na=False))
             ]
             
             if not match_sig.empty:
@@ -5293,9 +5299,12 @@ def plot_girk_delta_bars(ax, df_delta, drug_name, stats_df=None):
 
         # Stats
         if stats_df is not None:
-             row = stats_df[(stats_df['Drug'] == drug_name) & (stats_df['Pathway'] == path)]
+             mask = (stats_df['Drug'] == drug_name) & (stats_df['Pathway'] == path)
+             if 'Comparison' in stats_df.columns:
+                 mask = mask & stats_df['Comparison'].str.contains('Plateau Delta', na=False)
+             row = stats_df[mask]
              if not row.empty:
-                 p_val = row.iloc[0]['p_value']
+                 p_val = row.iloc[0]['p_value'] if 'p_value' in row.columns else row.iloc[0]['P_Value']
                  # Determine y_max to place stats
                  y_vals = sub['Delta_Area']
                  if not y_vals.empty:
@@ -5584,10 +5593,17 @@ def plot_unitary_gabab_traces_by_pathway(ax, traces_pkl_path, genotype, pathway,
     with open(traces_pkl_path, 'rb') as f:
         traces_dict = pickle.load(f)
 
-    gab_traces, ml297_traces, etx_traces = [], [], []
+    gab_traces, ml297_traces, etx_traces, tert_traces, cgp_traces = [], [], [], [], []
+    want_tert = (drugs is not None and 'Tertiapin-Q' in drugs)
+    want_cgp  = (drugs is not None and 'CGP' in drugs)
 
     for cid, info in traces_dict.items():
         if info['Genotype'] != genotype:
+            continue
+        # If plotting Tertiapin-Q or CGP specifically, pair baseline Gabazine only from cells that received that drug
+        if want_tert and not any('tertiapin' in c.lower() for c in info['Traces'].keys()):
+            continue
+        if want_cgp and not any('cgp' in c.lower() for c in info['Traces'].keys()):
             continue
         for cond, paths in info['Traces'].items():
             if not isinstance(paths, dict): continue
@@ -5596,29 +5612,38 @@ def plot_unitary_gabab_traces_by_pathway(ax, traces_pkl_path, genotype, pathway,
             c_lower = cond.lower()
             if 'ml297' in c_lower or 'ml-297' in c_lower:
                 ml297_traces.append(trace)
+            elif 'tertiapin' in c_lower:
+                tert_traces.append(trace)
+            elif 'cgp' in c_lower:
+                cgp_traces.append(trace)
             elif 'etx' in c_lower:
                 etx_traces.append(trace)
             elif 'gabazine' in c_lower or 'control' in c_lower:
                 gab_traces.append(trace)
 
-    if not any([gab_traces, ml297_traces, etx_traces]):
+    if not any([gab_traces, ml297_traces, etx_traces, tert_traces, cgp_traces]):
         ax.text(0.5, 0.5, f'No {genotype}/{pathway} traces',
                 ha='center', va='center', transform=ax.transAxes, fontsize=7)
         return
 
     dt = 1 / 20  # ms (20 kHz sampling)
     is_wt = (genotype == 'WT')
+    disp_g = 'WT' if is_wt else 'I80T/+'
 
-    # Gabazine: genotype color. ML297: gold. ETX: cyan. Consistent with F & H.
+    # Gabazine: genotype color. ML297: gold. ETX: cyan. Tertiapin-Q: darkorange. CGP: teal.
     gab_color = 'black' if is_wt else '#8B0000'
     
     configs = []
     if drugs is None or 'Gabazine' in drugs:
-        configs.append((gab_traces, gab_color, f'{genotype} Gabazine'))
+        configs.append((gab_traces, gab_color, f'{disp_g} Gabazine'))
     if drugs is None or 'ML297' in drugs:
-        configs.append((ml297_traces, 'goldenrod', f'{genotype} ML297'))
+        configs.append((ml297_traces, 'goldenrod', f'{disp_g} ML297'))
+    if drugs is None or 'Tertiapin-Q' in drugs:
+        configs.append((tert_traces, 'darkorange', f'{disp_g} Tertiapin-Q'))
+    if drugs is None or 'CGP' in drugs:
+        configs.append((cgp_traces, '#009E73', f'{disp_g} Gabazine + CGP'))
     if drugs is None or 'ETX' in drugs:
-        configs.append((etx_traces, 'darkcyan', f'{genotype} ETX'))
+        configs.append((etx_traces, 'darkcyan', f'{disp_g} ETX'))
 
     all_values = []
     for traces, color, lbl in configs:
@@ -5635,7 +5660,7 @@ def plot_unitary_gabab_traces_by_pathway(ax, traces_pkl_path, genotype, pathway,
     ax.set_xlim(-10, 350)
     ax.axhline(0, color='lightblue', lw=0.5, zorder=0)
     pathway_label = 'Perforant Path' if pathway == 'Perforant' else 'Schaffer Collateral'
-    ax.set_title(f'{genotype} – {pathway_label}', fontsize=8, fontweight='bold')
+    ax.set_title(f'{disp_g} – {pathway_label}', fontsize=8, fontweight='bold')
     ax.legend(frameon=False, fontsize=5.5, loc='upper right')
 
     # Remove all axes
@@ -5843,10 +5868,10 @@ def plot_unitary_gabab_area_delta_single(ax, delta_csv_path, drug_name, pathway_
         comparison = f"WT vs GNB1 ({pathway_name} Unitary Delta)"
         row = df_stats[(df_stats['Drug'] == drug_name) & (df_stats['Comparison'] == comparison)]
         if not row.empty:
-            sig = row.iloc[0].get('Significance', 'ns')
+            sig = str(row.iloc[0].get('Significance', 'ns')).strip()
             wt_vals = sub[sub['Genotype'] == 'WT']['Inhibition_Delta'].dropna()
             gnb1_vals = sub[sub['Genotype'] == 'I80T/+']['Inhibition_Delta'].dropna()
-            if len(wt_vals) > 0 and len(gnb1_vals) > 0:
+            if len(wt_vals) > 0 and len(gnb1_vals) > 0 and sig != 'ns' and sig:
                 m_wt, m_gnb = wt_vals.mean(), gnb1_vals.mean()
                 s_wt, s_gnb = wt_vals.sem(), gnb1_vals.sem()
                 
@@ -5888,12 +5913,12 @@ def plot_plateau_girk_delta(ax, plateau_csv_path, drug_name, label, df_stats=Non
                             (df_stats['Comparison'] == comparison) &
                             (df_stats['Pathway'] == 'Both')]
              if not row.empty:
-                 sig = row.iloc[0].get('Significance', 'ns')
-                 y_max = max(df_sub.groupby('Genotype')['Delta_Area'].mean())
-                 y_pos = y_max + (abs(y_max) * 0.1)
-                 ax.text(0.5, y_pos, sig, ha='center', va='bottom', fontsize=9, fontweight='bold')
-                 if sig != 'ns':
+                 sig = str(row.iloc[0].get('Significance', 'ns')).strip()
+                 if sig != 'ns' and sig:
+                     y_max = max(df_sub['Delta_Area'].max(), 0)
+                     y_pos = y_max + max(abs(y_max) * 0.1, 0.8)
                      ax.plot([0, 1], [y_pos, y_pos], 'k-', lw=0.8)
+                     ax.text(0.5, y_pos + 0.2, sig, ha='center', va='bottom', fontsize=9, fontweight='bold')
     else:
         ax.text(0.5, 0.5, 'No Plateau Data', ha='center', va='center')
     

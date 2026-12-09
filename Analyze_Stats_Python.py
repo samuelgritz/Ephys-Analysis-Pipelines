@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 import os
 import sys
+import argparse
 
 # Import custom utils
 from stats_utils import *
@@ -17,7 +18,20 @@ except ImportError:
 # CONFIGURATION
 # ==================================================================================================
 
-DATA_ROOT = 'paper_data'
+# Parse CLI arguments
+_parser = argparse.ArgumentParser(description='Run statistical analyses for GNB1 paper figures.')
+_parser.add_argument('--revisions', action='store_true',
+                     help='Load data from paper_data/Paper_Revision_data/ instead of paper_data/')
+_args = _parser.parse_args()
+
+if _args.revisions:
+    DATA_ROOT = os.path.join('paper_data', 'Paper_Revision_data')
+    print(f"\n{'='*70}")
+    print(f"  RUNNING IN REVISIONS MODE")
+    print(f"  Data root: {DATA_ROOT}")
+    print(f"{'='*70}\n")
+else:
+    DATA_ROOT = 'paper_data'
 
 # Helper to load data
 def load_data(subfolder, filename):
@@ -287,48 +301,68 @@ def run_stats_figure_3():
     df_props = load_data('Morphology_Analysis', 'Dendrite_Properties_All.csv')
 
     # ===========================================================================
-    # PANEL D & E: Sholl Cumulative Distributions (KS Test)
+    # PANEL D & E: Sholl Cumulative Distributions (Exact Animal-Clustered Perm KS)
     # ===========================================================================
     if df_sholl is not None:
-        print("\n--- Panels D & E: Sholl KS Tests ---")
-        
-        # Prepare data for KS test:
-        # We need samples of radii. If Radius R has N intersections, R should appear N times in the sample.
-        # Negative radius = Basal, Positive radius = Apical
-        
-        # Function to reconstruct samples
-        def get_radius_samples(df, genotype, dendrite_type):
-            if dendrite_type == 'Basal':
-                subset = df[(df['Genotype'] == genotype) & (df['Radius'] < 0)].copy()
-                subset['Radius'] = subset['Radius'].abs() # Use absolute distance
-            else: # Apical
-                subset = df[(df['Genotype'] == genotype) & (df['Radius'] > 0)].copy()
-                
-            samples = []
-            for _, row in subset.iterrows():
-                try:
-                    count = int(row['Inters.'])
-                    if count > 0:
-                        samples.extend([row['Radius']] * count)
-                except:
-                    continue
-            return np.array(samples)
+        print("\n--- Panels D & E: Sholl Exact Animal-Clustered Permutation KS Tests ---")
+        from itertools import combinations
 
-        # Panel D: Basal
-        wt_basal = get_radius_samples(df_sholl, 'WT', 'Basal')
-        gnb1_basal = get_radius_samples(df_sholl, 'GNB1', 'Basal')
-        
-        print(f"  Basal Samples: WT n={len(wt_basal)}, GNB1 n={len(gnb1_basal)}")
-        res = compare_distributions_ks(wt_basal, gnb1_basal)
-        record_stat("Fig 3D", "Basal Sholl Distribution (KS): WT vs GNB1", res)
-        
-        # Panel E: Apical
-        wt_apical = get_radius_samples(df_sholl, 'WT', 'Apical')
-        gnb1_apical = get_radius_samples(df_sholl, 'GNB1', 'Apical')
-        
-        print(f"  Apical Samples: WT n={len(wt_apical)}, GNB1 n={len(gnb1_apical)}")
-        res = compare_distributions_ks(wt_apical, gnb1_apical)
-        record_stat("Fig 3E", "Apical Sholl Distribution (KS): WT vs GNB1", res)
+        def exact_animal_perm_ks(df, dendrite_type):
+            if dendrite_type == 'Basal':
+                sub = df[df['Radius'] < 0].copy()
+                sub['AbsRadius'] = sub['Radius'].abs()
+            else:
+                sub = df[df['Radius'] > 0].copy()
+                sub['AbsRadius'] = sub['Radius'].abs()
+            sub = sub[sub['Inters.'].notna()].copy()
+            sub['Animal'] = sub['Cell_ID'].astype(str).str.split('_').str[0]
+            radii = np.sort(sub['AbsRadius'].unique())
+            cell_meta = sub[['Cell_ID', 'Animal', 'Genotype']].drop_duplicates().sort_values('Cell_ID').reset_index(drop=True)
+            mat_cdf = np.zeros((len(cell_meta), len(radii)))
+            for ci, cid in enumerate(cell_meta['Cell_ID']):
+                g_s = sub[sub['Cell_ID'] == cid].groupby('AbsRadius')['Inters.'].sum().reindex(radii, fill_value=0).values
+                mat_cdf[ci] = np.cumsum(g_s) / g_s.sum()
+            anim_meta = cell_meta[['Animal', 'Genotype']].drop_duplicates().sort_values('Animal').reset_index(drop=True)
+            n_anim = len(anim_meta)
+            n_gn_anim = int((anim_meta['Genotype'] == 'GNB1').sum())
+            anim_cdf_sum = np.zeros((n_anim, len(radii)))
+            anim_ncells = np.zeros(n_anim)
+            for ai, aid in enumerate(anim_meta['Animal']):
+                m_a = (cell_meta['Animal'].values == aid)
+                anim_cdf_sum[ai] = mat_cdf[m_a].sum(axis=0)
+                anim_ncells[ai] = m_a.sum()
+            obs_gn = (anim_meta['Genotype'].values == 'GNB1')
+            c_gn = anim_cdf_sum[obs_gn].sum(axis=0) / anim_ncells[obs_gn].sum()
+            c_wt = anim_cdf_sum[~obs_gn].sum(axis=0) / anim_ncells[~obs_gn].sum()
+            obs_D = float(np.max(np.abs(c_gn - c_wt)))
+            tot_cdf_all = anim_cdf_sum.sum(axis=0)
+            tot_nc_all = anim_ncells.sum()
+            n_perms = 0
+            ge = 0
+            for comb in combinations(range(n_anim), n_gn_anim):
+                n_perms += 1
+                idx = list(comb)
+                nc1 = anim_ncells[idx].sum()
+                nc0 = tot_nc_all - nc1
+                c1 = anim_cdf_sum[idx].sum(axis=0) / nc1
+                c0 = (tot_cdf_all - anim_cdf_sum[idx].sum(axis=0)) / nc0
+                if np.max(np.abs(c1 - c0)) >= obs_D - 1e-12:
+                    ge += 1
+            p_val = ge / n_perms
+            sig = '***' if p_val < 0.001 else ('**' if p_val < 0.01 else ('*' if p_val < 0.05 else 'ns'))
+            return {
+                'Test': f'Exact animal-clustered permutation KS test ({n_perms} mouse permutations)',
+                'Statistic': obs_D,
+                'p': p_val,
+                'Significance': sig,
+                'Normality': 'Non-parametric (animal-clustered exact permutation)'
+            }
+
+        res = exact_animal_perm_ks(df_sholl, 'Basal')
+        record_stat("Fig 3D", "Basal Sholl CDF (Animal-Clustered Permutation KS): WT vs GNB1", res)
+
+        res = exact_animal_perm_ks(df_sholl, 'Apical')
+        record_stat("Fig 3E", "Apical Sholl CDF (Animal-Clustered Permutation KS): WT vs GNB1", res)
 
     # ===========================================================================
     # PANEL F & G: Dendrite Properties (Branch Sum & Terminal Branches)
@@ -405,7 +439,7 @@ def run_stats_figure_4():
             'N_GNB1': n_gnb1,
         })
 
-    df_amp = pd.read_csv('paper_data/E_I_data/E_I_amplitudes.csv')
+    df_amp = pd.read_csv(os.path.join(DATA_ROOT, 'E_I_data', 'E_I_amplitudes.csv'))
     df_unitary = df_amp[df_amp['ISI'] == 300].copy()
 
     metrics = [

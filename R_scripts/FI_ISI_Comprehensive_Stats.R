@@ -3,6 +3,7 @@
 library(tidyverse)
 library(lme4)
 library(lmerTest)
+library(emmeans)
 
 # Significance helper (used throughout)
 sig_func <- function(p) {
@@ -85,6 +86,9 @@ cat("===========================================================================
 # Reshape data for ANOVA
 library(jsonlite)
 
+# Restrict strictly to the 7 plotted F-I current steps (50-350 pA) matching Figure 2E
+fi_currents_plot <- c(50, 100, 150, 200, 250, 300, 350)
+
 fi_long <- fi_data %>%
   mutate(
     Currents_List = map(Currents_List, ~ fromJSON(gsub("nan", "null", gsub("'", '"', .), ignore.case=TRUE))),
@@ -92,21 +96,22 @@ fi_long <- fi_data %>%
   ) %>%
   unnest(cols = c(Currents_List, Firing_Rates_List)) %>%
   rename(Current = Currents_List, FiringRate = Firing_Rates_List) %>%
-  filter(!is.na(FiringRate)) %>%
+  filter(!is.na(FiringRate), Current %in% fi_currents_plot) %>%
   mutate(
     Subject = as.factor(Cell_ID),
     # Derive Animal from Cell_ID: strip _cN suffix (each date = one mouse)
     Animal = as.factor(sub("_c[0-9]+$", "", as.character(Cell_ID))),
     Genotype = as.factor(Genotype),
-    Current = as.factor(Current)
+    Current = factor(Current, levels = fi_currents_plot)
   )
 
 cat("\nN subjects (cells):", length(unique(fi_long$Subject)), "\n")
 cat("N animals (dates):", length(unique(fi_long$Animal)), "\n")
 cat("N current levels:", length(unique(fi_long$Current)), "\n")
 
-# 2-way LME with nested random effects (Animal/Subject)
-model_fi <- lmer(FiringRate ~ Genotype * Current + (1 | Animal/Subject), data = fi_long)
+# 2-way LME with random intercepts for Animal and Subject (no random slopes)
+model_fi <- lmer(FiringRate ~ Genotype * Current + (1 | Animal) + (1 | Subject), data = fi_long)
+if (isSingular(model_fi)) cat("  [Note] Singular fit (boundary variance component) for F-I LME; keeping design-mandated random intercepts.\n")
 
 cat("\nLME ANOVA Results (Type III, Satterthwaite):\n")
 anova_result_fi <- anova(model_fi)
@@ -200,8 +205,9 @@ cat("Spike numbers:", paste(unique(isi_long$Spike_Number), collapse=", "), "\n")
 cat("\nN observations per genotype:\n")
 print(table(isi_long$Genotype))
 
-# 2-way LME with nested random effects (Animal/Subject)
-model_isi <- lmer(ISI ~ Genotype * Spike_Number + (1 | Animal/Subject), data = isi_long)
+# 2-way LME with random intercepts for Animal and Subject (no random slopes)
+model_isi <- lmer(ISI ~ Genotype * Spike_Number + (1 | Animal) + (1 | Subject), data = isi_long)
+if (isSingular(model_isi)) cat("  [Note] Singular fit (boundary variance component) for ISI LME; keeping design-mandated random intercepts.\n")
 
 cat("\nLME ANOVA Results (Type III, Satterthwaite):\n")
 anova_result_isi <- anova(model_isi)

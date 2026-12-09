@@ -79,23 +79,24 @@ def plot_stim_amp_bar_scatter(ax, df, val_col, title, ylabel):
             means.append(0.0)
             sems.append(0.0)
 
-    # Perform Mann-Whitney U test
-    v_wt = df[df["Genotype"] == "WT"][val_col].dropna().values
-    v_mut = df[df["Genotype"] == "I80T/+"][val_col].dropna().values
-    u, p = mann_whitney(v_wt, v_mut)
+    # Lookup LME (1 | Animal) p-value; only draw bracket if p < 0.05 (no ns clutter)
+    lme_path = os.path.join(PAPER_DATA_DIR, "Stim_Amplitudes_LME_Stats.csv")
+    p = np.nan
+    if os.path.exists(lme_path):
+        lme_df = pd.read_csv(lme_path)
+        sub_l = lme_df[lme_df["Column"] == val_col]
+        if not sub_l.empty:
+            p = float(sub_l["P_Value"].iloc[0])
     sig = p_to_sig(p)
 
-    # Annotate p-value and stars above plot
     all_vals = df[val_col].dropna().values
     max_y = np.max(all_vals) if len(all_vals) > 0 else 1.0
-    y_line = max_y * 1.12
-    y_text = max_y * 1.18
-
-    ax.plot([0, 1], [y_line, y_line], color="black", lw=0.8)
-    if sig != "ns":
-        ax.text(0.5, y_text, f"{sig}\n(p={p:.4f})", ha="center", va="bottom", fontsize=7.5, fontweight="bold")
-    else:
-        ax.text(0.5, y_text, f"ns\n(p={p:.4f})", ha="center", va="bottom", fontsize=7, color="gray")
+    if pd.notna(p) and p < 0.05:
+        y_line = max_y * 1.12
+        y_text = max_y * 1.18
+        ax.plot([0, 1], [y_line, y_line], color="black", lw=0.8)
+        ax.text(0.5, y_text, sig, ha="center", va="bottom", fontsize=8, fontweight="bold")
+    u = np.nan
 
     ax.set_xticks([0, 1])
     ax.set_xticklabels([f"WT\n(n={ns_cells[0]})", f"I80T/+\n(n={ns_cells[1]})"], fontsize=8)

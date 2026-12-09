@@ -97,6 +97,21 @@ def load_NM_data_create_sweeps(data_file, yaml_file_path):
     acquisition_metadata_dict['stim type'] = experiment_type
     acquisition_metadata_dict['experiment description'] = experiment_description
 
+    # Clamp mode ('CC' or 'VC') from the MultiClamp telegraph; None if the file has no telegraph.
+    # Used by the GUI to decide whether to display voltage (CC) or current (VC) responses.
+    clamp_mode = None
+    telegraphs = root_waves_dict.get('MultiClampTelegraphs')
+    if isinstance(telegraphs, dict):
+        for telegraph in telegraphs.values():
+            if isinstance(telegraph, dict) and 'OperatingModeStr' in telegraph:
+                mode_str = str(telegraph['OperatingModeStr']).lower()
+                if mode_str.startswith('v'):
+                    clamp_mode = 'VC'
+                elif mode_str.startswith('i'):
+                    clamp_mode = 'CC'
+                break
+    acquisition_metadata_dict['clamp mode'] = clamp_mode
+
     dt = root_waves_dict['SampleInterval'] 
     acquisition_frequency = 1/(dt/1000)
     
@@ -130,6 +145,16 @@ def load_NM_data_create_sweeps(data_file, yaml_file_path):
             if NM_key in clamp_notes_dict:
                 val = clamp_notes_dict[NM_key]
                 stimulus_metadata_dict[stimulus_metadata_dict_key] = val
+
+    # 'condition' is saved in ClampNotes (F_condition) for every stim type, but the yaml only lists
+    # metadata keys for some stim types (e.g. EPSP_stim). Voltage-clamp files (Voltage_Step_and_Ramp,
+    # Voltage Ramp, VC Coarse_FI, ...) therefore came out with no condition. Always pull it here.
+    if 'condition' not in stimulus_metadata_dict:
+        condition_val = clamp_notes_dict.get('F_condition', '')
+        if not isinstance(condition_val, str):   # missing / NaN -> empty string
+            condition_val = ''
+        stimulus_metadata_dict['condition'] = condition_val.strip()
+
 
     return sweeps, stim_record, stim_command, acquisition_metadata_dict, stimulus_metadata_dict, analysis_dict
 

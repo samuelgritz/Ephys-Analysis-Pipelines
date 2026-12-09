@@ -337,7 +337,7 @@ df_s2   = pd.read_csv("paper_data/Physiology_Analysis/Stats_Results_Figure_2.csv
 
 phys_map = {
     "Input Resistance": ("Input_Resistance_MOhm", df_phys, "A", "Input Resistance (MΩ)"),
-    "Voltage Sag":      ("Voltage_sag",           df_phys, "A", "Voltage Sag (mV)"),
+    "Voltage Sag":      ("Voltage_sag",           df_phys, "A", "Voltage Sag (%)"),
     "Vm Rest":          ("Vm rest/start (mV)",    df_phys, "A", "Resting Vm (mV)"),
     "Rheobase":         ("Rheobase_Current",       df_ap,   "C", "Rheobase Current (pA)"),
     "AP Threshold":     ("AP_threshold",           df_ap,   "C", "AP Threshold (mV)"),
@@ -375,11 +375,22 @@ rows.append(row(
     st_fi["Test_Used"], st_fi["Statistic"], st_fi["P_Value"], st_fi["Significance"]
 ))
 
-# F-I 2-way RM ANOVA model terms (LME with nested random effects)
+# F-I 2-way RM ANOVA model terms (LME with nested random effects; strictly 50-350 pA plotted steps)
 wt_fi_all = df_fi[df_fi["Genotype"] == "WT"]
 gnb_fi_all = df_fi[df_fi["Genotype"] == "GNB1"]
 wt_fi_anim = get_n_animals(wt_fi_all)
 gnb_fi_anim = get_n_animals(gnb_fi_all)
+
+# Compute exact cell/animal counts present in the 50-350 pA plotted F-I steps
+_fi_raw = pd.read_csv("paper_data/Firing_Rate/Firing_Rates_plotting_format.csv")
+_std_cur = {50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 350.0}
+def _has_std_cur(s):
+    import json
+    vals = json.loads(str(s).replace("'", '"').replace("nan", "null").replace("NaN", "null"))
+    return any(v is not None and float(v) in _std_cur for v in vals)
+_fi_50_350 = _fi_raw[_fi_raw["Currents_List"].apply(_has_std_cur)]
+_wt_fi_50 = _fi_50_350[_fi_50_350["Genotype"] == "WT"]
+_gnb_fi_50 = _fi_50_350[_fi_50_350["Genotype"] == "GNB1"]
 
 for _, st in df_fi_isi[df_fi_isi["Analysis"] == "F-I Curve"].iterrows():
     if pd.isna(st.get("F_value")): continue
@@ -390,14 +401,17 @@ for _, st in df_fi_isi[df_fi_isi["Analysis"] == "F-I Curve"].iterrows():
     stat_str = f"F({int(fi_df1) if pd.notna(fi_df1) else '?'},{round(fi_df2, 1) if pd.notna(fi_df2) else '?'})={_4sig(f_val) if pd.notna(f_val) else '?'}"
     rows.append(row(
         "Figure 2", "E", f"F-I Curve ANOVA: {st['Comparison']}", "N/A", "N/A",
-        np.nan,np.nan, 68, wt_fi_anim,
-        np.nan,np.nan, 70, gnb_fi_anim,
+        np.nan,np.nan, len(_wt_fi_50), get_n_animals(_wt_fi_50),
+        np.nan,np.nan, len(_gnb_fi_50), get_n_animals(_gnb_fi_50),
         "LME Type III ANOVA (lmerTest)", stat_str, st["p_value"], st["significance"],
-        notes="LME 2-way RM ANOVA model term",
+        notes="LME 2-way RM ANOVA model term (50-350 pA plotted steps)",
         degrees_of_freedom=fi_df_str
     ))
 
 # ISI adaptation ANOVA (LME with nested random effects)
+_isi_valid = _fi_raw[_fi_raw["ISI_Times_List"].notna()]
+_wt_isi_sub = _isi_valid[_isi_valid["Genotype"] == "WT"]
+_gnb_isi_sub = _isi_valid[_isi_valid["Genotype"] == "GNB1"]
 for _, st in df_isi_a.iterrows():
     isi_df1 = st.get("df1", np.nan)
     isi_df2 = st.get("df2", np.nan)
@@ -406,8 +420,8 @@ for _, st in df_isi_a.iterrows():
     stat_str = f"F({int(isi_df1) if pd.notna(isi_df1) else '?'},{round(isi_df2, 1) if pd.notna(isi_df2) else '?'})={_4sig(f_val) if pd.notna(f_val) else '?'}"
     rows.append(row(
         "Figure 2", "I", f"ISI Adaptation ANOVA: {st['Term']}", "N/A", "N/A",
-        np.nan,np.nan, 60, wt_fi_anim,
-        np.nan,np.nan, 60, gnb_fi_anim,
+        np.nan,np.nan, len(_wt_isi_sub), get_n_animals(_wt_isi_sub),
+        np.nan,np.nan, len(_gnb_isi_sub), get_n_animals(_gnb_isi_sub),
         "LME Type III ANOVA (lmerTest)", stat_str, st["p_value"], st["significance"],
         notes="LME 2-way RM ANOVA model term",
         degrees_of_freedom=isi_df_str
@@ -415,17 +429,17 @@ for _, st in df_isi_a.iterrows():
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# FIGURE 3 – Morphology
+# FIGURE 4 – Morphology (shifted from old Fig 3; Quinidine is now Figure 3)
 # ══════════════════════════════════════════════════════════════════════════════
-print("Building Figure 3 rows …")
+print("Building Figure 4 (Morphology) rows …")
 
 df_morph = pd.read_csv("paper_data/Morphology_Analysis/Dendrite_Properties_All.csv")
 df_s3    = pd.read_csv("paper_data/Morphology_Analysis/Stats_Results_Figure_3.csv")
-df_sholl = pd.read_csv("paper_data/Morphology_Analysis/Sholl_Intersections_Raw.csv")
 
+# Companion Mann-Whitney U rows for Panels F & G (primary LME rows for B-C, exact
+# animal-clustered permutation KS rows for D-E, and LME rows for F-G are appended
+# directly from LME_Stats_Figure_3.csv below with exact cell/animal Ns).
 morph_map = [
-    ("Fig 3D",        "Basal Sholl Distribution (KS): WT vs GNB1",  "Basal Sholl (KS test)",            "Basal",  "branch_sum"),
-    ("Fig 3E",        "Apical Sholl Distribution (KS): WT vs GNB1", "Apical Sholl (KS test)",           "Apical", "branch_sum"),
     ("Fig 3F (Left)", "Basal Total Branch Length",                   "Total Dendritic Length (μm)",      "Basal",  "branch_sum"),
     ("Fig 3F (Right)","Apical Total Branch Length",                  "Total Dendritic Length (μm)",      "Apical", "branch_sum"),
     ("Fig 3G (Left)", "Basal Terminal Branches",                     "Number of Terminal Branches",      "Basal",  "N_terminal_branches"),
@@ -441,7 +455,7 @@ for panel_key, comp, mlabel, dtype, col in morph_map:
     wt  = wt_sub[col]
     gnb = gnb_sub[col]
     rows.append(row(
-        "Figure 3", panel_key.replace("Fig 3","").strip(),
+        "Figure 4", panel_key.replace("Fig 3","").strip(),
         mlabel, dtype, "N/A",
         wt.mean(), wt.sem(), len(wt), get_n_animals(wt_sub),
         gnb.mean(), gnb.sem(), len(gnb), get_n_animals(gnb_sub),
@@ -450,9 +464,9 @@ for panel_key, comp, mlabel, dtype, col in morph_map:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# FIGURE 4 – Unitary E:I (ISI 300 ms)
+# FIGURE 5 – Unitary E:I (ISI 300 ms) (shifted from old Fig 4)
 # ══════════════════════════════════════════════════════════════════════════════
-print("Building Figure 4 rows …")
+print("Building Figure 5 (Unitary E:I) rows …")
 
 df_ei = pd.read_csv("paper_data/E_I_data/E_I_amplitudes.csv")
 df_s4 = pd.read_csv("paper_data/E_I_data/Stats_Results_Figure_4.csv")
@@ -474,7 +488,7 @@ for _, st in df_s4.iterrows():
     wt = wt_sub[mcol]
     gnb = gnb_sub[mcol]
     rows.append(row(
-        "Figure 4", f"{subp} – {pw}", mlabel, pw, "Unitary (ISI 300 ms)",
+        "Figure 5", f"{subp} – {pw}", mlabel, pw, "Unitary (ISI 300 ms)",
         wt.mean(), wt.sem(), len(wt), get_n_animals(wt_sub),
         gnb.mean(), gnb.sem(), len(gnb), get_n_animals(gnb_sub),
         st["Test_Used"], st["Statistic"], st["P_Value"], st["Significance"]
@@ -482,9 +496,9 @@ for _, st in df_s4.iterrows():
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# FIGURES 5 & 6 – Frequency-Dependent E:I + Supralinearity
+# FIGURES 6 & 7 – Frequency-Dependent E:I + Supralinearity (shifted from old Figs 5 & 6)
 # ══════════════════════════════════════════════════════════════════════════════
-print("Building Figure 5 & 6 rows …")
+print("Building Figure 6 & 7 rows …")
 
 df_anova56 = pd.read_csv("paper_data/E_I_data/Figure_5_6_All_Stats_ANOVA.csv")
 df_fdr56   = pd.read_csv("paper_data/E_I_data/Figure_5_6_All_Stats_FDR_Corrected.csv")
@@ -510,11 +524,11 @@ def _get_n_range(pathway, genotype, metric):
     return str(rows_match.iloc[0][range_col])
 
 METRIC_FIG56 = {
-    "Gabazine_Amplitude":             ("Figure 5", "B"),
-    "Estimated_Inhibition_Amplitude": ("Figure 5", "C"),
-    "Inhibition_Amplitude":           ("Figure 5", "C"),
-    "GABAB_Area":                     ("Figure 5", "D"),
-    "Gabazine_Supralinearity":        ("Figure 6", "C/D/E"),
+    "Gabazine_Amplitude":             ("Figure 6", "C"),
+    "Estimated_Inhibition_Amplitude": ("Figure 6", "D"),
+    "Inhibition_Amplitude":           ("Figure 6", "D"),
+    "GABAB_Area":                     ("Figure 6", "E"),
+    "Gabazine_Supralinearity":        ("Figure 7", "C/D/E"),
 }
 METRIC_LABEL56 = {
     "Gabazine_Amplitude":             "EPSP Amplitude – Gabazine condition (mV)",
@@ -644,9 +658,9 @@ for _, st in df_fdr56.iterrows():
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# FIGURE 7 – Theta Burst / Dendritic Excitability
+# FIGURE 8 – Theta Burst / Dendritic Excitability (shifted from old Fig 7)
 # ══════════════════════════════════════════════════════════════════════════════
-print("Building Figure 7 rows …")
+print("Building Figure 8 (Dendritic Excitability) rows …")
 
 df_s7 = pd.read_csv("paper_data/Plateau_data/Stats_Results_Figure_7.csv")
 df_plateau_raw = pd.read_csv("paper_data/Plateau_data/Plateau_data.csv") if os.path.exists("paper_data/Plateau_data/Plateau_data.csv") else None
@@ -693,7 +707,7 @@ for _, st in df_s7.iterrows():
         gnb_anim = get_n_animals(gnb_sub)
 
     rows.append(row(
-        "Figure 7", f"{subp} – {comp.split(':')[0].strip()}",
+        "Figure 8", f"{subp} – {comp.split(':')[0].strip()}",
         mlabel, pw, cond,
         st["Mean_WT"], st["SEM_WT"],
         st["N_WT"] if pd.notna(st["N_WT"]) else np.nan, wt_anim,
@@ -704,9 +718,9 @@ for _, st in df_s7.iterrows():
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# FIGURE 8 – GIRK / GABAB Pharmacology
+# FIGURE 9 – GIRK / GABAB Pharmacology (shifted from old Fig 8)
 # ══════════════════════════════════════════════════════════════════════════════
-print("Building Figure 8 rows …")
+print("Building Figure 9 (GIRK) rows …")
 
 df_s8     = pd.read_csv("paper_data/Plateau_data/Stats_Results_Figure_8.csv")
 df_bac    = pd.read_csv("paper_data/gabab_analysis/Baclofen_Vm_Change.csv")
@@ -770,7 +784,7 @@ for _, st in df_s8.iterrows():
         subp, mlabel, cond = "?", comp, drug
 
     rows.append(row(
-        "Figure 8", f"{subp} – {drug} ({pw})",
+        "Figure 9", f"{subp} – {drug} ({pw})",
         mlabel, pw, cond,
         st["WT_mean"], wt_s, st["WT_n"], wt_anim,
         st["GNB1_mean"], gnb_s, st["GNB1_n"], gnb_anim,
@@ -779,9 +793,9 @@ for _, st in df_s8.iterrows():
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SUPPLEMENTAL FIGURE 1 – E:I Imbalance Index
+# SUPPLEMENTAL FIGURE 4 – E:I Imbalance Index (renumbered from old Supp Fig 1)
 # ══════════════════════════════════════════════════════════════════════════════
-print("Building Supplemental Figure 1 rows …")
+print("Building Supplemental Figure 4 (E:I Imbalance) rows …")
 
 df_anova_ei = pd.read_csv("paper_data/E_I_data/Figure_5_6_All_Stats_ANOVA.csv")
 imb = df_anova_ei[df_anova_ei["Analysis"] == "E_I_Imbalance"]
@@ -819,7 +833,7 @@ for _, st in imb.iterrows():
     gnb_anim = get_n_animals(gnb_sub)
 
     rows.append(row(
-        "Supplemental Figure 1", f"E:I Imbalance – {pw}",
+        "Supplemental Figure 4", f"E:I Imbalance – {pw}",
         "E:I Imbalance Index (EPSP / (EPSP+|IPSP|))", pw, cond_label,
         np.nan, np.nan, wt_n_range, wt_anim,
         np.nan, np.nan, gnb_n_range, gnb_anim,
@@ -831,9 +845,9 @@ for _, st in imb.iterrows():
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SUPPLEMENTAL FIGURE 3 – GNB1 Protein Levels
+# SUPPLEMENTAL FIGURE 2 – GNB1 Protein Levels (renumbered from old Supp Fig 3)
 # ══════════════════════════════════════════════════════════════════════════════
-print("Building Supplemental Figure 3 rows …")
+print("Building Supplemental Figure 2 (Protein Levels) rows …")
 
 df_supp3 = pd.read_csv("paper_data/Stats_Results_Supplemental_Figure_3.csv")
 df_protein = pd.read_csv("paper_data/GNB1_Protein_Levels_Hippocampus.csv")
@@ -860,17 +874,22 @@ _protein_summary = {
     "Supp Fig 3 (Bottom)": (wt_rel_mean, wt_rel_sem, 3, 3, i80t_rel_mean, i80t_rel_sem, 3, 3),
 }
 
+_protein_panel_remap = {
+    "Supp Fig 3 (Top)":    "B (Left – Absolute)",
+    "Supp Fig 3 (Bottom)": "B (Right – Relative)",
+}
+
 for _, st in df_supp3.iterrows():
     panel = st["Figure_Panel"]
     wm, ws, wn, wna, im, is_, in_, ina = _protein_summary.get(panel, (np.nan,)*8)
     stat_val = st["Statistic"]
     stat_str = f"t(4)={_4sig(stat_val)}" if pd.notna(stat_val) else np.nan
     rows.append(row(
-        "Supplemental Figure 3", panel,
+        "Supplemental Figure 2", _protein_panel_remap.get(panel, panel),
         st["Comparison"], "Hippocampus", "N/A",
         wm, ws, wn, wna, im, is_, in_, ina,
         st["Test_Used"], stat_str, st["P_Value"], st["Significance"],
-        notes="GNB1 protein levels (Western blot)",
+        notes="GNB1 protein levels (Western blot; n = 3 mice/group — descriptive, exploratory two-sided t-test)",
         degrees_of_freedom=4
     ))
 
@@ -996,8 +1015,9 @@ for comp, sex_lbl in [("WT-M vs I80T/+-M", "Male"), ("WT-F vs I80T/+-F", "Female
         notes=f"Sex-stratified: {comp}", degrees_of_freedom=len(va) + len(vb) - 2
     ))
 
-# 6. Dendritic Excitability (Plateau Area)
-df_plat_gab = df_plat_sex[df_plat_sex["Condition"].str.contains("Gabazine", na=False, case=False)].copy()
+# 6. Dendritic Excitability (Plateau Area – Both Pathways baseline, matching Fig 8C)
+df_plat_gab = (df_plat_sex[df_plat_sex["Condition"].isin(["Gabazine_Only", "Before_ML297", "Before_ETX"]) & (df_plat_sex["Pathway"] == "Both")]
+               .groupby(["Cell_ID", "Genotype", "Sex"], as_index=False)["Plateau_Area"].mean())
 df_plat_gab["SexGeno"] = df_plat_gab["Genotype"].replace({"GNB1": "I80T/+"}) + "-" + df_plat_gab["Sex"].astype(str).str.strip().map({"Male": "M", "Female": "F", "M": "M", "F": "F"})
 for comp, sex_lbl in [("WT-M vs I80T/+-M", "Male"), ("WT-F vs I80T/+-F", "Female")]:
     ga, gb = comp.split(" vs ")
@@ -1007,12 +1027,39 @@ for comp, sex_lbl in [("WT-M vs I80T/+-M", "Male"), ("WT-F vs I80T/+-F", "Female
     vb = sub_b["Plateau_Area"].dropna()
     u, p = stats.mannwhitneyu(va, vb)
     rows.append(row(
-        "Supplemental Figure (Sex Stratified)", "Dendritic Excitability", f"Plateau Area (mV·s) [{sex_lbl}]", "Both Pathways", "Gabazine condition",
+        "Supplemental Figure (Sex Stratified)", "Dendritic Excitability", f"Plateau Area (mV·s) [{sex_lbl}]", "Both Pathways", "Baseline (Gabazine)",
         va.mean(), va.sem(), len(va), get_n_animals(sub_a["Cell_ID"]),
         vb.mean(), vb.sem(), len(vb), get_n_animals(sub_b["Cell_ID"]),
         "Mann-Whitney U", u, p, p_to_sig(p),
         notes=f"Sex-stratified: {comp}", degrees_of_freedom=len(va) + len(vb) - 2
     ))
+
+# 6b. Unitary ECIII GABAB Area (ISI 300 ms)
+df_gb_sex = df_ei_sex[(df_ei_sex["ISI"] == 300) & (df_ei_sex["Pathway"] == "Perforant") & df_ei_sex["GABAB_Area"].notna()].copy()
+if master_df_sex is not None:
+    df_gb_sex["Cell_ID"] = df_gb_sex["Cell_ID"].astype(str).str.strip()
+    df_gb_sex = df_gb_sex.merge(master_df_sex[["Cell_ID", "Sex"]].drop_duplicates(), on="Cell_ID", how="left", suffixes=("", "_MDF"))
+    sex_src = df_gb_sex["Sex_MDF"].fillna(df_gb_sex["Sex"]).astype(str).str.strip()
+else:
+    sex_src = df_gb_sex["Sex"].astype(str).str.strip()
+df_gb_sex["SexGeno"] = df_gb_sex["Genotype"].replace({"GNB1": "I80T/+"}) + "-" + sex_src.map({"Male": "M", "Female": "F", "M": "M", "F": "F"})
+df_gb_sex["GABAB_Area_Abs"] = df_gb_sex["GABAB_Area"].abs()
+for comp, sex_lbl in [("WT-M vs I80T/+-M", "Male"), ("WT-F vs I80T/+-F", "Female")]:
+    ga, gb = comp.split(" vs ")
+    sub_a = df_gb_sex[df_gb_sex["SexGeno"] == ga]
+    sub_b = df_gb_sex[df_gb_sex["SexGeno"] == gb]
+    va = sub_a["GABAB_Area_Abs"].dropna()
+    vb = sub_b["GABAB_Area_Abs"].dropna()
+    if len(va) >= 2 and len(vb) >= 2:
+        u, p = stats.mannwhitneyu(va, vb)
+        rows.append(row(
+            "Supplemental Figure (Sex Stratified)", "ECIII GABAB Area", f"Unitary ECIII |GABAB Area| (mV·s) [{sex_lbl}]",
+            "Perforant", "Unitary (ISI 300 ms)",
+            va.mean(), va.sem(), len(va), get_n_animals(sub_a["Cell_ID"]),
+            vb.mean(), vb.sem(), len(vb), get_n_animals(sub_b["Cell_ID"]),
+            "Mann-Whitney U", u, p, p_to_sig(p),
+            notes=f"Sex-stratified: {comp}", degrees_of_freedom=len(va) + len(vb) - 2
+        ))
 
 # 7. E/I Imbalance Index (All Pathways & ISIs)
 df_ei_sex["SexGeno"] = df_ei_sex["Genotype"].replace({"GNB1": "I80T/+"}) + "-" + df_ei_sex["Sex"].astype(str).str.strip().map(sex_map)
@@ -1037,36 +1084,37 @@ for pw in ["Perforant", "Schaffer", "Basal_Stratum_Oriens"]:
                 ))
 
 # -----------------------------------------------------------------------------
-# STIMULATION AMPLITUDES (Figures 4 & 5)
+# STIMULATION AMPLITUDES (Supplemental Figure 9 — Figures 5–8 Analyzed Cells Only)
 # -----------------------------------------------------------------------------
-mdf_amps = pd.read_csv("master_df.csv", low_memory=False)
-mdf_amps["Genotype"] = mdf_amps["Genotype"].replace({"GNB1": "I80T/+"})
-inc_amps = mdf_amps[mdf_amps["Inclusion"].astype(str).str.contains("Yes", case=False, na=False)].copy()
-
-amp_specs = [
-    ("Figure 4", "Perforant Path", "Perforant_Stim_Amp", "Perforant Path Stimulus Amplitude (mA)"),
-    ("Figure 4", "Schaffer Collateral", "Schaffer_Stim_Amp", "Schaffer Collateral Stimulus Amplitude (mA)"),
-    ("Figure 4", "Stratum Oriens (Basal)", "Stratum_Oriens_Stim_Amp", "Stratum Oriens Stimulus Amplitude (mA)"),
-    ("Figure 5", "Channel 1 Overall", "channel_1_amp", "Channel 1 Stimulus Amplitude (mA)"),
-    ("Figure 5", "Channel 2 Overall", "channel_2_amp", "Channel 2 Stimulus Amplitude (mA)"),
-]
-
-for fig_lbl, subp_name, col_name, metric_lbl in amp_specs:
-    sub_wt = inc_amps[(inc_amps["Genotype"] == "WT") & inc_amps[col_name].notna()]
-    sub_mut = inc_amps[(inc_amps["Genotype"] == "I80T/+") & inc_amps[col_name].notna()]
-    
-    v_wt = sub_wt[col_name].dropna().values
-    v_mut = sub_mut[col_name].dropna().values
-    
-    if len(v_wt) > 0 and len(v_mut) > 0:
-        u, p = stats.mannwhitneyu(v_wt, v_mut, alternative="two-sided")
-        rows.append(row(
-            fig_lbl, subp_name, metric_lbl, subp_name, "Control",
-            v_wt.mean(), v_wt.std(ddof=1)/np.sqrt(len(v_wt)) if len(v_wt) > 1 else 0.0, len(v_wt), get_n_animals(sub_wt["Cell_ID"]),
-            v_mut.mean(), v_mut.std(ddof=1)/np.sqrt(len(v_mut)) if len(v_mut) > 1 else 0.0, len(v_mut), get_n_animals(sub_mut["Cell_ID"]),
-            "Mann-Whitney U", u, p, p_to_sig(p),
-            notes=f"Stimulation amplitude check: WT vs I80T/+", degrees_of_freedom=len(v_wt) + len(v_mut) - 2
-        ))
+stim_f58_path = "paper_data/Stim_Amplitudes_Figs5_8_Data.csv"
+if os.path.exists(stim_f58_path):
+    df_st58 = pd.read_csv(stim_f58_path)
+    df_st58["Genotype"] = df_st58["Genotype"].replace({"GNB1": "I80T/+"})
+    for pw_name, sub_mask, cohort_lbl in [
+        ("ECIII (Perforant)",          df_st58["Pathway"] == "ECIII (Perforant)",          "Figures 5–8"),
+        ("CA3 Apical (Schaffer)",      df_st58["Pathway"] == "CA3 Apical (Schaffer)",      "Figures 5–8"),
+        ("CA3 Basal (Stratum Oriens)", df_st58["Pathway"] == "CA3 Basal (Stratum Oriens)", "Figures 5–7"),
+        ("ECIII (Perforant)",          (df_st58["Pathway"] == "ECIII (Perforant)") & (df_st58["In_Fig8"] == True),     "Figure 8"),
+        ("CA3 Apical (Schaffer)",      (df_st58["Pathway"] == "CA3 Apical (Schaffer)") & (df_st58["In_Fig8"] == True), "Figure 8"),
+    ]:
+        sub_p = df_st58[sub_mask]
+        sub_wt  = sub_p[sub_p["Genotype"] == "WT"]
+        sub_mut = sub_p[sub_p["Genotype"] == "I80T/+"]
+        v_wt  = sub_wt["Stim_Amp_mA"].dropna().values
+        v_mut = sub_mut["Stim_Amp_mA"].dropna().values
+        if len(v_wt) > 0 and len(v_mut) > 0:
+            u, p = stats.mannwhitneyu(v_wt, v_mut, alternative="two-sided")
+            rows.append(row(
+                "Supplemental Figure 9 (Stim Amplitudes)",
+                f"{pw_name} ({cohort_lbl})",
+                f"{pw_name} Stimulus Amplitude (mA) [{cohort_lbl}]",
+                pw_name, cohort_lbl,
+                v_wt.mean(), v_wt.std(ddof=1)/np.sqrt(len(v_wt)) if len(v_wt) > 1 else 0.0, len(v_wt), get_n_animals(sub_wt["Cell_ID"]),
+                v_mut.mean(), v_mut.std(ddof=1)/np.sqrt(len(v_mut)) if len(v_mut) > 1 else 0.0, len(v_mut), get_n_animals(sub_mut["Cell_ID"]),
+                "Mann-Whitney U", u, p, p_to_sig(p),
+                notes=f"Stimulation amplitude check ({cohort_lbl} analyzed cells only)",
+                degrees_of_freedom=len(v_wt) + len(v_mut) - 2
+            ))
 
 # 8. T-Maze
 df_t_ent_sex = pd.read_csv("paper_data/Behavior_Analysis/T_Maze_Zone_Entries.csv")
@@ -1127,6 +1175,337 @@ for comp, sex_lbl in [("WT-M vs I80T/+-M", "Male"), ("WT-F vs I80T/+-F", "Female
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+# ADDITIVE LME COMPANION STATS (IN ADDITION TO MANN-WHITNEY / WILCOXON / KS)
+# ══════════════════════════════════════════════════════════════════════════════
+print("Adding companion LME rows across all figures (in addition to MWU/Wilcoxon/KS) …")
+
+def _append_lme_csv(path, fig_name, panel_col="Figure_Panel", metric_col="Comparison",
+                    pw_col=None, cond_str="LME", stat_col="Statistic", p_col="P_Value",
+                    test_col="Test_Used", sig_col="Significance", panel_remap=None):
+    if not os.path.exists(path):
+        return
+    df_l = pd.read_csv(path)
+    for _, st in df_l.iterrows():
+        pw = st[pw_col] if (pw_col and pw_col in df_l.columns) else "N/A"
+        panel_lbl = str(st.get(panel_col, "LME"))
+        if panel_remap:
+            old_p, new_p = panel_remap
+            panel_lbl = panel_lbl.replace(old_p, new_p)
+        test_val = str(st.get(test_col, "LME"))
+        is_ks_row = "permutation KS" in test_val or "KS test" in test_val
+        tag = "[KS]" if is_ks_row else "[LME]"
+        row_cond = "Permutation KS" if is_ks_row else cond_str
+        row_note = f"{st.get('Notes', '')}".strip(" |") if is_ks_row else f"LME companion | {st.get('Notes', '')} | Singular={st.get('Singular', '')}".strip(" |")
+        rows.append(row(
+            fig_name,
+            f"{panel_lbl} {tag}",
+            str(st.get(metric_col, "")),
+            str(pw),
+            row_cond,
+            st.get("WT_Mean", st.get("Mean_WT", st.get("WT_mean", np.nan))),
+            st.get("WT_SEM", st.get("SEM_WT", np.nan)),
+            st.get("WT_N", st.get("N_WT", st.get("WT_n", np.nan))),
+            st.get("WT_N_Animals", st.get("N_Animals_WT", st.get("WT_n_animals", np.nan))),
+            st.get("GNB1_Mean", st.get("I80T_Mean", st.get("Mean_GNB1", st.get("GNB1_mean", np.nan)))),
+            st.get("GNB1_SEM", st.get("I80T_SEM", st.get("SEM_GNB1", np.nan))),
+            st.get("GNB1_N", st.get("I80T_N", st.get("N_GNB1", st.get("GNB1_n", np.nan)))),
+            st.get("GNB1_N_Animals", st.get("I80T_N_Animals", st.get("N_Animals_GNB1", st.get("GNB1_n_animals", np.nan)))),
+            test_val,
+            st.get(stat_col, np.nan),
+            st.get(p_col, np.nan),
+            st.get(sig_col, p_to_sig(st.get(p_col, np.nan))),
+            notes=row_note,
+            degrees_of_freedom=st.get("Degrees_of_Freedom", np.nan)
+        ))
+
+_append_lme_csv("paper_data/Physiology_Analysis/LME_Stats_Figure_2.csv", "Figure 2")
+_append_lme_csv("paper_data/Morphology_Analysis/LME_Stats_Figure_3.csv", "Figure 4", panel_remap=("Fig 3", "Fig 4"))
+_append_lme_csv("paper_data/E_I_data/LME_Stats_Figure_4.csv", "Figure 5", metric_col="Metric", pw_col="Pathway", panel_remap=("Fig 4", "Fig 5"))
+_append_lme_csv("paper_data/Plateau_data/LME_Stats_Figure_7.csv", "Figure 8", panel_remap=("Fig 7", "Fig 8"))
+_append_lme_csv("paper_data/Plateau_data/LME_Stats_Figure_8.csv", "Figure 9",
+                panel_col="Drug", metric_col="Comparison", pw_col="Pathway",
+                stat_col="test_stat", p_col="p_value", test_col="test_type")
+_append_lme_csv("paper_data/LME_Stats_Supplemental_Figure_3.csv", "Supplemental Figure 2", panel_remap=("Supp Fig 3", "Supp Fig 2"))
+
+# Stimulation Amplitudes LME (Supplemental Figure 9 — Figures 5–8 Analyzed Cells Only)
+stim_lme_path = "paper_data/Stim_Amplitudes_LME_Stats.csv"
+if os.path.exists(stim_lme_path):
+    df_stim_l = pd.read_csv(stim_lme_path)
+    for _, st in df_stim_l.iterrows():
+        cohort_lbl = str(st.get("Cohort", "Figures 5–8"))
+        rows.append(row(
+            "Supplemental Figure 9 (Stim Amplitudes)",
+            f"{st['Pathway']} ({cohort_lbl}) [LME]",
+            st["Metric"], st["Pathway"], f"{cohort_lbl} (LME)",
+            st["WT_Mean"], st["WT_SEM"], st["WT_N"], st["WT_N_Animals"],
+            st["I80T_Mean"], st["I80T_SEM"], st["I80T_N"], st["I80T_N_Animals"],
+            st["Test_Used"], st["Statistic"], st["P_Value"], st["Significance"],
+            notes=f"LME (1 | Animal) | {cohort_lbl} analyzed cells | Singular={st.get('Singular', False)}",
+            degrees_of_freedom=st.get("Degrees_of_Freedom", np.nan)
+        ))
+stim_omni_path = "paper_data/Stim_Amplitudes_Omnibus_ANOVA.csv"
+if os.path.exists(stim_omni_path):
+    df_stim_o = pd.read_csv(stim_omni_path)
+    for _, st in df_stim_o.iterrows():
+        rows.append(row(
+            "Supplemental Figure 9 (Stim Amplitudes)",
+            "Omnibus Across Pathways [LME ANOVA]",
+            f"Stimulus Amplitude (mA) [{st['Effect']}]", "All Pathways", "Figures 5–8 (LME)",
+            np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan,
+            st["Test_Used"], st["Statistic"], st["P_Value"], st["Significance"],
+            notes=f"Omnibus 2-way LME Type III ANOVA | Singular={st.get('Singular', False)}",
+            degrees_of_freedom=st.get("Degrees_of_Freedom", np.nan)
+        ))
+
+# Age-Stratified Ephys LME (Supplemental Figure 7 — 6–9 weeks vs 10–12 weeks)
+age_res_path = "paper_data/Age_Stratified_R_Stats_Results.csv"
+age_ph_path  = "paper_data/Age_Stratified_LME_PostHoc.csv"
+if os.path.exists(age_res_path):
+    df_age_r = pd.read_csv(age_res_path)
+    age_target = df_age_r[df_age_r["Metric"].isin([
+        "Input_Resistance_MOhm",
+        "Unitary ECIII |GABAB Area| (mV·s)",
+        "Plateau Area (mV·s)",
+    ])]
+    age_panel_map = {
+        "Input_Resistance_MOhm": ("A – Somatic Input Resistance", "Somatic Input Resistance (MΩ)"),
+        "Unitary ECIII |GABAB Area| (mV·s)": ("B – ECIII Slow IPSP (GABAB)", "Unitary ECIII |GABAB Area| (mV·s)"),
+        "Plateau Area (mV·s)": ("C – Dendritic Excitability", "Plateau Area (mV·s)"),
+    }
+    for metric_k, (subp_lbl, clean_m) in age_panel_map.items():
+        sub_m = age_target[age_target["Metric"] == metric_k]
+        if sub_m.empty:
+            continue
+        first = sub_m.iloc[0]
+        # Omnibus 2-way LME ANOVA rows (Genotype, Age_Group, Genotype:Age_Group)
+        for eff_lbl, f_col, df_col, p_col in [
+            ("Genotype",           "ANOVA_F_Genotype",    "ANOVA_DenDF_Genotype",    "ANOVA_P_Genotype"),
+            ("Age_Group",          "ANOVA_F_Age",         "ANOVA_DenDF_Age",         "ANOVA_P_Age"),
+            ("Genotype:Age_Group", "ANOVA_F_Interaction", "ANOVA_DenDF_Interaction", "ANOVA_P_Interaction"),
+        ]:
+            fv = first.get(f_col, np.nan)
+            dd = first.get(df_col, np.nan)
+            pv = first.get(p_col, np.nan)
+            stat_s = f"F(1,{round(float(dd),1)})={_4sig(fv)}" if pd.notna(fv) and pd.notna(dd) else np.nan
+            rows.append(row(
+                "Supplemental Figure 7 (Age Stratified)",
+                f"{subp_lbl} [LME ANOVA]",
+                f"{clean_m} [{eff_lbl}]",
+                first.get("Pathway", "N/A"), first.get("Condition", "N/A"),
+                np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan,
+                "LME (1 | Animal)", stat_s, pv, p_to_sig(pv),
+                notes=f"2-way LME Type III ANOVA | Singular={first.get('Singular', False)}",
+                degrees_of_freedom=f"1,{round(float(dd),1)}" if pd.notna(dd) else np.nan
+            ))
+        # Per-age descriptive + planned within-age LME emmeans (BH-FDR) rows
+        for _, ag_r in sub_m.iterrows():
+            ag_lbl = ag_r["Age_Group"]
+            p_em = ag_r.get("LME_Emmeans_P_WithinAge", np.nan)
+            st_em = ag_r.get("LME_Emmeans_Stat_WithinAge", np.nan)
+            rows.append(row(
+                "Supplemental Figure 7 (Age Stratified)",
+                f"{subp_lbl} [{ag_lbl}]",
+                f"{clean_m} [{ag_lbl}]",
+                ag_r.get("Pathway", "N/A"), ag_lbl,
+                ag_r["WT_Mean"], ag_r["WT_SEM"], ag_r["WT_N"], ag_r["WT_N_Animals"],
+                ag_r["I80T_Mean"], ag_r["I80T_SEM"], ag_r["I80T_N"], ag_r["I80T_N_Animals"],
+                "LME emmeans post-hoc (BH-FDR, Satterthwaite)",
+                st_em, p_em, p_to_sig(p_em),
+                notes=f"Planned within-age genotype contrast | MWU U={ag_r.get('PostHoc_MW_U', np.nan)}, p={ag_r.get('PostHoc_P_Value', np.nan):.4g}" if pd.notna(ag_r.get("PostHoc_P_Value")) else "Planned within-age genotype contrast",
+                degrees_of_freedom=np.nan
+            ))
+
+# Sex-Stratified 2-way models (2-way LM ANOVA for Behavior; 2-way LME for Ephys) + planned within-sex emmeans
+sex_anv_path = "paper_data/Stats_Results_Sex_Differences_LME_ANOVA.csv"
+sex_ph_path  = "paper_data/Stats_Results_Sex_Differences_LME_PostHoc.csv"
+BEH_SEX_PANELS = {
+    "Circadian Activity", "Open Field Locomotion", "Open Field Anxiety",
+    "T-Maze Distance", "T-Maze Entries", "T-Maze Alternations", "OLM"
+}
+if os.path.exists(sex_anv_path):
+    for _, st in pd.read_csv(sex_anv_path).iterrows():
+        df_s = f"{int(st['NumDF'])},{round(st['DenDF'],1)}" if pd.notna(st.get("NumDF")) and pd.notna(st.get("DenDF")) else np.nan
+        is_beh = str(st["Figure_Panel"]) in BEH_SEX_PANELS or "LM Type III" in str(st.get("Model_Type", ""))
+        panel_tag = "2-way ANOVA" if is_beh else "LME ANOVA"
+        rows.append(row(
+            "Supplemental Figure (Sex Stratified)",
+            f"{st['Figure_Panel']} [{panel_tag}]",
+            f"{st['Metric']} [{st['Effect']}]",
+            st.get("Pathway", "N/A"), st.get("Condition", "N/A"),
+            np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan,
+            st["Model_Type"], st["Stat_Str"], st["P_Value"], st["Significance"],
+            notes=f"{'2-way OLS ANOVA (1 obs/animal)' if is_beh else 'LME companion'} | Singular={st.get('Singular', False)}",
+            degrees_of_freedom=df_s
+        ))
+if os.path.exists(sex_ph_path):
+    for _, st in pd.read_csv(sex_ph_path).iterrows():
+        is_beh = str(st["Figure_Panel"]) in BEH_SEX_PANELS
+        panel_tag = "2-way ANOVA Post-hoc" if is_beh else "LME Post-hoc"
+        test_lbl = (
+            f"2-way ANOVA emmeans post-hoc ({st.get('Adjust_Method','BH')}-FDR)"
+            if is_beh else
+            f"LME emmeans post-hoc ({st.get('Adjust_Method','BH')}-FDR, Satterthwaite)"
+        )
+        rows.append(row(
+            "Supplemental Figure (Sex Stratified)",
+            f"{st['Figure_Panel']} [{panel_tag}]",
+            f"{st['Metric']} [{st['Direction']}: {st['Stratum']}]",
+            st.get("Pathway", "N/A"), st.get("Condition", "N/A"),
+            np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan,
+            test_lbl,
+            st["Stat_Str"], st["p_adjusted"], st["Significance"],
+            notes=f"Contrast: {st['Contrast']} | p_uncorr={st['p_uncorrected']:.4g}",
+            degrees_of_freedom=round(float(st["df"]), 1) if pd.notna(st.get("df")) else np.nan
+        ))
+
+# Supplemental Figure 10 (CGP 55845 Validation of Unitary GABAB IPSP in WT)
+cgp_s10_path = "paper_data/Paper_Revision_data/Stats_Results_Supp10_CGP.csv"
+if os.path.exists(cgp_s10_path):
+    for _, st in pd.read_csv(cgp_s10_path).iterrows():
+        pw_l = str(st["Pathway_Label"])
+        subp_k = "A–B (ECIII Perforant)" if st["Pathway"] == "Perforant" else "C–D (CA3 Apical Schaffer)"
+        # Primary paired LME row (WT_Mean = Pre Gabazine, I80T_Mean column holds Post Gabazine+CGP with explicit note)
+        rows.append(row(
+            "Supplemental Figure 10 (CGP)",
+            f"{subp_k} [Paired LME]",
+            f"WT Unitary |GABAB Area| (mV·s): Gabazine vs Gabazine + CGP",
+            pw_l, "WT Paired (Pre=WT_Mean, Post+CGP=I80T_Mean)",
+            st["Pre_Mean_Abs"], st["Pre_SEM_Abs"], int(st["N_Cells"]), int(st["N_Animals"]),
+            st["Post_Mean_Abs"], st["Post_SEM_Abs"], int(st["N_Cells"]), int(st["N_Animals"]),
+            st["LME_Model"], st["LME_Stat_Str"], st["LME_P_Value"], st["LME_Significance"],
+            notes=f"WT-only paired validation (5 µM CGP) | Delta={st['Delta_Mean_Abs']:.4f}±{st['Delta_SEM_Abs']:.4f} mV·s | Pct reduction={st['Pct_Reduction_Mean']:.1f}±{st['Pct_Reduction_SEM']:.1f}% | Singular={st['Singular']}",
+            degrees_of_freedom=round(float(st["LME_t_df"]), 1)
+        ))
+        # Companion paired Wilcoxon signed-rank row
+        rows.append(row(
+            "Supplemental Figure 10 (CGP)",
+            f"{subp_k} [Wilcoxon]",
+            f"WT Unitary |GABAB Area| (mV·s): Gabazine vs Gabazine + CGP",
+            pw_l, "WT Paired (Pre=WT_Mean, Post+CGP=I80T_Mean)",
+            st["Pre_Mean_Abs"], st["Pre_SEM_Abs"], int(st["N_Cells"]), int(st["N_Animals"]),
+            st["Post_Mean_Abs"], st["Post_SEM_Abs"], int(st["N_Cells"]), int(st["N_Animals"]),
+            "Wilcoxon signed-rank (exact, paired)", f"V={int(round(st['Wilcoxon_V']))}",
+            st["Wilcoxon_P_Value"], st["Wilcoxon_Significance"],
+            notes=f"WT-only paired validation (5 µM CGP) | Signed Pre={st['Pre_Mean_Signed']:.4f}±{st['Pre_SEM_Signed']:.4f}, Post={st['Post_Mean_Signed']:.4f}±{st['Post_SEM_Signed']:.4f}",
+            degrees_of_freedom=int(st["N_Cells"]) - 1
+        ))
+
+# Revision Figures LME (Tertiapin-Q -> Figure 9, plus Supp Figs S1-S5 & R3/R5)
+rev_anv_path = "paper_data/Paper_Revision_data/Stats_Results_Revision_LME_ANOVA.csv"
+rev_ph_path  = "paper_data/Paper_Revision_data/Stats_Results_Revision_LME_PostHoc.csv"
+if os.path.exists(rev_anv_path):
+    for _, st in pd.read_csv(rev_anv_path).iterrows():
+        df_s = f"{int(st['NumDF'])},{round(st['DenDF'],1)}" if pd.notna(st.get("NumDF")) and pd.notna(st.get("DenDF")) else np.nan
+        sec = str(st["Section"])
+        target_fig = "Figure 9" if "Tertiapin-Q" in sec else "Revision Figures (LME)"
+        subp_lbl = f"Tertiapin-Q [LME] – {st['Effect']}" if "Tertiapin-Q" in sec else f"{sec} – {st['Effect']}"
+        rows.append(row(
+            target_fig,
+            subp_lbl,
+            st["Metric"], st.get("Pathway", "N/A"), st["Effect"],
+            st.get("WT_Mean", np.nan), st.get("WT_SEM", np.nan), st.get("WT_N", np.nan), st.get("WT_N_Animals", np.nan),
+            st.get("I80T_Mean", np.nan), st.get("I80T_SEM", np.nan), st.get("I80T_N", np.nan), st.get("I80T_N_Animals", np.nan),
+            st["Model_Type"], st["Stat_Str"], st["P_Value"], st["Significance"],
+            notes=f"Singular={st.get('Singular', False)}",
+            degrees_of_freedom=df_s
+        ))
+if os.path.exists(rev_ph_path):
+    for _, st in pd.read_csv(rev_ph_path).iterrows():
+        sec = str(st["Section"])
+        target_fig = "Figure 9" if "Tertiapin-Q" in sec else "Revision Figures (LME)"
+        subp_lbl = f"Tertiapin-Q [LME] – Post-hoc" if "Tertiapin-Q" in sec else f"{sec} – Post-hoc"
+        rows.append(row(
+            target_fig,
+            subp_lbl,
+            f"{st['Metric']} [{st['Direction']}: {st['Stratum']}]",
+            st.get("Pathway", "N/A"), st["Contrast"],
+            np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan,
+            f"LME emmeans post-hoc ({st.get('Adjust_Method','BH')}-FDR, interaction-gated)",
+            st["Stat_Str"], st["p_adjusted"], st["Significance"],
+            notes=f"p_uncorr={st['p_uncorrected']:.4g}",
+            degrees_of_freedom=round(float(st["df"]), 1) if pd.notna(st.get("df")) else np.nan
+        ))
+
+quin_anv_path = "paper_data/Paper_Revision_data/Quinidine_VC/R7_Quinidine_VC_LME_ANOVA.csv"
+if os.path.exists(quin_anv_path):
+    for _, st in pd.read_csv(quin_anv_path).iterrows():
+        nd, dd = st.get("NumDF", np.nan), st.get("DenDF", np.nan)
+        fv = st.get("F_value", st.get("F value", np.nan))
+        df_s = f"{int(nd)},{round(dd,1)}" if pd.notna(nd) and pd.notna(dd) else np.nan
+        stat_s = f"F({int(nd)},{round(dd,1)})={_4sig(fv)}" if pd.notna(nd) and pd.notna(dd) and pd.notna(fv) else np.nan
+        is_cc = "CC_m50pA" in str(st.get("Pathway", ""))
+        wt_n, wt_anim = (10, 3) if is_cc else (10, 4)
+        mut_n, mut_anim = (7, 2) if is_cc else (7, 4)
+        rows.append(row(
+            "Figure 3",
+            f"{st.get('Model', st.get('Analysis',''))} – {st.get('Term', st.get('Effect',''))}",
+            str(st.get("Model", st.get("Analysis", ""))),
+            str(st.get("Pathway", "N/A")),
+            str(st.get("Term", st.get("Effect", ""))),
+            st.get("Mean_WT", np.nan), st.get("SEM_WT", np.nan), wt_n, wt_anim,
+            st.get("Mean_I80T/+", np.nan), st.get("SEM_I80T/+", np.nan), mut_n, mut_anim,
+            "LME (1 | Animal) + (1 | Subject)",
+            stat_s, st.get("p_value", st.get("P_Value", np.nan)),
+            st.get("Significance", st.get("Significant", "")),
+            notes="Quinidine VC/CC LME ANOVA",
+            degrees_of_freedom=df_s
+        ))
+
+quin_fdr_path = "paper_data/Paper_Revision_data/Quinidine_VC/R7_Quinidine_VC_All_Stats_FDR_Corrected.csv"
+if os.path.exists(quin_fdr_path):
+    for _, st in pd.read_csv(quin_fdr_path).iterrows():
+        is_cc = "CC_m50pA" in str(st.get("Pathway", ""))
+        wt_n, wt_anim = (10, 3) if is_cc else (10, 4)
+        mut_n, mut_anim = (7, 2) if is_cc else (7, 4)
+        dd = st.get("df", np.nan)
+        tr = st.get("t_ratio", np.nan)
+        stat_s = f"t({round(float(dd),1)})={_4sig(tr)}" if pd.notna(dd) and pd.notna(tr) else np.nan
+        rows.append(row(
+            "Figure 3",
+            f"{st['Analysis']} – Post-hoc ({st['Comparison']}: {st['Level']})",
+            str(st["Analysis"]),
+            str(st["Pathway"]),
+            f"{st['Comparison']} @ {st['Level']}",
+            np.nan, np.nan, wt_n, wt_anim,
+            np.nan, np.nan, mut_n, mut_anim,
+            "LME emmeans post-hoc (BH-FDR, interaction-gated)",
+            stat_s, st["p_value_FDR"], st["Significant_FDR"],
+            notes=f"p_uncorr={st['p_value_uncorrected']:.4g} | Interaction p={st['Interaction_p']:.4g}",
+            degrees_of_freedom=round(float(dd), 1) if pd.notna(dd) else np.nan
+        ))
+
+quin_ep_path = "paper_data/Paper_Revision_data/Quinidine_VC/R7_Quinidine_VC_Endpoint_Stats.csv"
+if os.path.exists(quin_ep_path):
+    for _, st in pd.read_csv(quin_ep_path).iterrows():
+        is_cc = "Delta Rin" in str(st["Measure"])
+        wt_n, wt_anim = (10, 3) if is_cc else (10, 4)
+        mut_n, mut_anim = (7, 2) if is_cc else (7, 4)
+        comp = str(st["Comparison"])
+        test_name = str(st["Test"])
+        dd = st.get("df", np.nan)
+        stat_val = st.get("Statistic", np.nan)
+        if "LME" in test_name and pd.notna(dd) and pd.notna(stat_val):
+            stat_s = f"t({round(float(dd),1)})={_4sig(stat_val)}"
+        else:
+            stat_s = stat_val
+        rows.append(row(
+            "Figure 3",
+            f"Endpoint – {st['Measure']} ({comp})",
+            str(st["Measure"]),
+            f"{int(st['Voltage_mV'])} mV" if pd.notna(st.get("Voltage_mV")) else ("CC_-50pA" if is_cc else "VC_Ramp"),
+            comp,
+            st.get("WT_Mean", np.nan), st.get("WT_SEM", np.nan),
+            wt_n if "I80T/+ vs 0" not in comp else np.nan,
+            wt_anim if "I80T/+ vs 0" not in comp else np.nan,
+            st.get("I80T_Mean", np.nan), st.get("I80T_SEM", np.nan),
+            mut_n if "WT vs 0" not in comp else np.nan,
+            mut_anim if "WT vs 0" not in comp else np.nan,
+            test_name, stat_s, st["p_value"], st["Significance"],
+            notes="Quinidine VC/CC endpoint",
+            degrees_of_freedom=round(float(dd), 1) if pd.notna(dd) else np.nan
+        ))
+
+# ══════════════════════════════════════════════════════════════════════════════
 # BUILD & SAVE
 # ══════════════════════════════════════════════════════════════════════════════
 print("Assembling master table …")
@@ -1147,11 +1526,15 @@ for c in ["WT_Mean", "I80T_Mean", "WT_SEM", "I80T_SEM"]:
 fig_order = {
     "Figure 1":1,"Figure 2":2,"Figure 3":3,
     "Figure 4":4,"Figure 5":5,"Figure 6":6,
-    "Figure 7":7,"Figure 8":8,
-    "Supplemental Figure 1":9,
-    "Supplemental Figure (OLM)":10,
-    "Supplemental Figure 3":11,
+    "Figure 7":7,"Figure 8":8,"Figure 9":9,
+    "Supplemental Figure 2":10,
+    "Supplemental Figure 4":11,
     "Supplemental Figure (Sex Stratified)":12,
+    "Supplemental Figure 7 (Age Stratified)":13,
+    "Supplemental Figure 9 (Stim Amplitudes)":14,
+    "Supplemental Figure 10 (CGP)":15,
+    "Supplemental Figure (OLM)":16,
+    "Revision Figures (LME)":17,
 }
 df_master["_s"] = df_master["Figure"].map(lambda x: fig_order.get(x,99))
 df_master = (df_master.sort_values(["_s","Subpanel"])

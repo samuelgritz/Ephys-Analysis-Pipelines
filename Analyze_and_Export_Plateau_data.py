@@ -37,23 +37,32 @@ PROJECT_DATA_FOLDER = 'All_Combined_Data'
 
 if __name__ == "__main__":
 
+    # 0. PAPER VERSION SELECTION
+    # --------------------------------------------------------------------------------------------------
+    print("=" * 70)
+    print("SELECT PAPER VERSION")
+    print("=" * 70)
+    print("  [1] Original  — Process original paper data")
+    print("  [2] Revisions — Process revision experiment data")
+    while True:
+        choice = input("\nEnter 1 or 2: ").strip()
+        if choice in ('1', '2'):
+            break
+        print("❌ Invalid choice. Enter 1 or 2.")
+    paper_version = 'Original' if choice == '1' else 'Revisions'
+    print(f"\n✓ Selected: {paper_version}\n")
+
     # 1. SETUP & LOAD DATA
     # --------------------------------------------------------------------------------------------------
     
     # --- Load Master Dataframe ---
-    # Priority 1: Check current directory (Repository Root)
-    if os.path.exists('master_df.csv'):
-        master_df_path = 'master_df.csv'
-        print(f"✓ Found Master DF in current directory.")
-        
-    # Priority 2: Check parent directory (In case script is in a subfolder)
-    elif os.path.exists('../master_df.csv'):
-        master_df_path = '../master_df.csv'
-        print(f"✓ Found Master DF in parent directory.")
-        
-    # Priority 3: Fallback to manual input
+    # Priority 1: Box Drive (live canonical master_df.csv)
+    # Priority 2/3: Local repository root or parent directory (fallback)
+    master_df_path, master_df_source = box_utils.get_master_df_path()
+    if master_df_path:
+        print(f"✓ Found Master DF in {master_df_source}.")
     else:
-        print(f"\n⚠ Could not find 'master_df.csv' in the local repository.")
+        print(f"\n⚠ Could not find 'master_df.csv' on Box Drive or in the local repository.")
         while True:
             user_input = input("Please drag and drop 'master_df.csv' here: ").strip()
             clean_path = user_input.replace('"', '').replace("'", "")
@@ -62,7 +71,11 @@ if __name__ == "__main__":
                 break
             print("❌ File not found. Try again.")
 
-    output_dir = 'paper_data/Plateau_data'
+    # Set output directory based on paper version
+    if paper_version == 'Revisions':
+        output_dir = 'paper_data/Paper_Revision_data/Plateau_data'
+    else:
+        output_dir = 'paper_data/Plateau_data'
     if not os.path.exists(output_dir):
         os.makedirs(output_dir)
 
@@ -74,9 +87,28 @@ if __name__ == "__main__":
     # --- CRITICAL STEP: FILTER FOR INCLUSION ---
     master_df = filter_master_df_by_inclusion(master_df_raw)
 
+    # --- Filter by Paper Version ---
+    if 'Paper Version' in master_df.columns:
+        master_df = master_df[master_df['Paper Version'].astype(str).str.strip() == paper_version].copy()
+        print(f"✓ Filtered to '{paper_version}': {len(master_df)} included cells.")
+    else:
+        print(f"⚠ 'Paper Version' column not found — using all {len(master_df)} included cells.")
+
     # --- Get Data Directory (Box Compatible) ---
     # This handles auto-detection AND fixes the "Operation Canceled" error
-    data_path = box_utils.get_data_path(target_folder_name=PROJECT_DATA_FOLDER)
+    if paper_version == 'Revisions':
+        # For Revisions, prefer the dedicated revisions processed_data folder
+        box_root = box_utils.get_box_root()
+        rev_data_path = os.path.join(box_root, 'Milstein-Shared', 'Sam', 'GNB1_Paper_Data',
+                                     'paper_revisions_experiments', 'processed_data')
+        if os.path.exists(rev_data_path):
+            data_path = rev_data_path
+            print(f"✓ Using Revisions data path: {data_path}")
+        else:
+            print(f"⚠ Revisions folder not found, falling back to All_Combined_Data")
+            data_path = box_utils.get_data_path(target_folder_name=PROJECT_DATA_FOLDER)
+    else:
+        data_path = box_utils.get_data_path(target_folder_name=PROJECT_DATA_FOLDER)
     
     if not data_path:
         print("Exiting...")
@@ -184,17 +216,22 @@ if __name__ == "__main__":
 
     # 7. GENERATE FIGURE 6 EXAMPLE TRACES (Pre-computed for fast figure generation)
     # --------------------------------------------------------------------------------------------------
-    example_traces_path = os.path.join(output_dir, 'Figure6_Example_Traces.pkl')
-    
-    # Configuration - EXACT files and row indices from user
-    # WT cell 03252025_c2: Matches WT_Candidates_Comparison (Set 2)
-    # Row 10: Perforant, Row 11: Schaffer, Row 12: Both
-    selected_cells_fig6 = {
-        'WT': {'file': '03252025_c2_processed_data.pkl', 'rows': {'Perforant': 10, 'Schaffer': 11, 'Both': 12}, 'apply_noise_removal': True},
-        'GNB1': {'file': '06062025_c1_processed_data.pkl', 'rows': {'Perforant': 7, 'Schaffer': 8, 'Both': 9}, 'apply_noise_removal': True}
-    }
-    
-    generate_figure6_example_traces(data_path, example_traces_path, selected_cells_fig6)
+    if paper_version == 'Revisions':
+        print("\n" + "="*70)
+        print("SKIPPING FIGURE 6 EXAMPLE TRACES (Not needed for Revisions)")
+        print("="*70)
+    else:
+        example_traces_path = os.path.join(output_dir, 'Figure6_Example_Traces.pkl')
+        
+        # Configuration - EXACT files and row indices from user
+        # WT cell 03252025_c2: Matches WT_Candidates_Comparison (Set 2)
+        # Row 10: Perforant, Row 11: Schaffer, Row 12: Both
+        selected_cells_fig6 = {
+            'WT': {'file': '03252025_c2_processed_data.pkl', 'rows': {'Perforant': 10, 'Schaffer': 11, 'Both': 12}, 'apply_noise_removal': True},
+            'GNB1': {'file': '06062025_c1_processed_data.pkl', 'rows': {'Perforant': 7, 'Schaffer': 8, 'Both': 9}, 'apply_noise_removal': True}
+        }
+        
+        generate_figure6_example_traces(data_path, example_traces_path, selected_cells_fig6)
 
     # 8. CALCULATE & EXPORT GIRK DELTAS (For Figure 7)
     # --------------------------------------------------------------------------------------------------
@@ -212,7 +249,9 @@ if __name__ == "__main__":
         # Drug pairs: ML297 (Before_ML297 vs After_ML297), ETX (Before_ETX vs After_ETX)
         
         drugs = [('ML297', 'Before_ML297', 'After_ML297'), 
-                 ('ETX', 'Before_ETX', 'After_ETX')]
+                 ('ETX', 'Before_ETX', 'After_ETX'),
+                 ('Tertiapin-Q', 'Before_Tertiapin', 'After_Tertiapin'),
+                 ('DMSO', 'Before_DMSO', 'After_DMSO')]
         
         for drug_name, cond_pre, cond_post in drugs:
             # Filter for this drug's conditions
@@ -258,8 +297,12 @@ if __name__ == "__main__":
             df_delta = pd.DataFrame(delta_rows)
             df_delta.to_csv(df_delta_path, index=False)
             print(f"✓ Exported Delta Data to: {df_delta_path}")
-            print("\nMean Delta per Group:")
-            print(df_delta.groupby(['Drug', 'Pathway', 'Genotype'])['Delta_Area'].mean())
+            print("\nPlateau area change per group (n, mean, SEM):")
+            print(df_delta.groupby(['Drug', 'Pathway', 'Genotype'])[['Delta_Area', 'Pre_Area', 'Post_Area']]
+                  .agg(['count', 'mean', 'sem'])
+                  .drop(columns=[('Pre_Area', 'count'), ('Post_Area', 'count')])
+                  .rename(columns={'count': 'n'}, level=1)
+                  .round(4).to_string())
         else:
             print("⚠ No paired data found for Deltas.")
 

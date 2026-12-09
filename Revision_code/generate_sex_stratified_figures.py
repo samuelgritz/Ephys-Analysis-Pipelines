@@ -52,8 +52,8 @@ OUTPUT_FIG_DIR  = "paper_figures"
 MASTER_CSV      = os.path.join(PAPER_DATA_DIR, "Master_Stats_Summary.csv")
 MASTER_XLSX     = os.path.join(PAPER_DATA_DIR, "Master_Stats_Summary.xlsx")
 
-# Genotype × Sex groups
-SEX_GENO_ORDER  = ["WT-M", "WT-F", "I80T/+-M", "I80T/+-F"]
+# Genotype × Sex groups — paired by sex so WT and I80T/+ sit side-by-side
+SEX_GENO_ORDER  = ["WT-M", "I80T/+-M", "WT-F", "I80T/+-F"]
 
 # Okabe-Ito colorblind-safe palette (retained for sex stratification)
 # WT   → blue family:    sky-blue (Male lighter) / dark-blue (Female darker)
@@ -111,58 +111,82 @@ def make_sex_geno_col(df, genotype_col="Genotype", sex_col="Sex"):
 
 
 def plot_sex_bar_scatter(ax, data, y_col, title, ylabel,
-                         order=None, show_pval_bracket=True):
+                         order=None, show_pval_bracket=True, stat_mode="lme_planned"):
     """
-    Bar + scatter plot for 4 sex×genotype groups matching exact paper formatting.
-    Scatter points aligned at fixed x-coordinates (no random jitter).
-    Returns a list of stats dicts: [{group_comparison, U, p, sig}, ...].
+    Bar + scatter plot for 4 sex×genotype groups paired by sex:
+      [WT-M, I80T/+-M]  (gap)  [WT-F, I80T/+-F]
+    stat_mode:
+      - 'mwu': original two-sided Mann–Whitney U within each sex (used for Behavior Supp Fig 5)
+      - 'lme_planned': LME (1 | Animal) planned within-sex emmeans (BH-FDR, Satterthwaite)
+                       when omnibus Genotype or Genotype:Sex p < 0.05 (used for Ephys Supp Fig 6)
+      - 'lme_interaction': strictly Genotype:Sex interaction-gated LME emmeans
     """
     if order is None:
         order = SEX_GENO_ORDER
     color_map = SEX_GENO_COLORS
 
-    bar_width = 0.55
+    # Paired x-coordinates when using standard 4-group [WT-M, I80T/+-M, WT-F, I80T/+-F] order
+    paired_layout = (list(order) == ["WT-M", "I80T/+-M", "WT-F", "I80T/+-F"])
+    x_coords = [0.0, 0.96, 2.30, 3.26] if paired_layout else list(range(len(order)))
+
+    bar_width = 0.62 if paired_layout else 0.55
     stats_out = []
 
     # Marker shape encodes sex: Male = triangle (^), Female = circle (o)
     MARKER_MAP = {"WT-M": "^", "WT-F": "o", "I80T/+-M": "^", "I80T/+-F": "o"}
 
-    for i, group in enumerate(order):
+    group_vals = {}
+    for x, group in zip(x_coords, order):
         subset = data[data["SexGeno"] == group]
         if subset.empty:
             continue
         values = subset[y_col].dropna().values
         if len(values) == 0:
             continue
+        group_vals[group] = values
         color  = color_map.get(group, "gray")
         marker = MARKER_MAP.get(group, "o")
         mean   = np.mean(values)
         sem    = np.std(values, ddof=1) / np.sqrt(len(values)) if len(values) > 1 else 0
 
         # Bar matching paper style: alpha=0.5, no border
-        ax.bar(i, mean, width=bar_width, color=color, alpha=0.50, edgecolor="none")
+        ax.bar(x, mean, width=bar_width, color=color, alpha=0.50, edgecolor="none")
         # Errorbar matching paper style: capsize=1.5, elinewidth=0.8
-        ax.errorbar(i, mean, yerr=sem, fmt="o", color=color,
+        ax.errorbar(x, mean, yerr=sem, fmt="o", color=color,
                     capsize=1.5, capthick=0.8, elinewidth=0.8, markersize=2)
         # Scatter points aligned at fixed x-coordinate (no jitter)
-        ax.scatter(np.full(len(values), i), values,
+        ax.scatter(np.full(len(values), x), values,
                    color=color, marker=marker, s=9, zorder=3, alpha=0.75,
                    linewidths=0.3, edgecolors="white")
 
-    ax.set_xticks(range(len(order)))
+    ax.set_xticks(x_coords)
     labels = []
     for g in order:
         sub = data[data["SexGeno"] == g].dropna(subset=[y_col])
         n   = len(sub)
-        labels.append(f"{g}\n(n={n})")
-    ax.set_xticklabels(labels, fontsize=7)
+        parts = g.rsplit("-", 1)
+        if paired_layout and len(parts) == 2:
+            lbl = f"{parts[0]}\n(n={n})"
+        elif len(parts) == 2:
+            lbl = f"{parts[0]}\n{parts[1]}\n(n={n})"
+        else:
+            lbl = f"{g}\n(n={n})"
+        labels.append(lbl)
+    ax.set_xticklabels(labels, fontsize=6.8)
+    if paired_layout:
+        ax.set_xlim(-0.58, 3.84)
+        ax.text(0.48, -0.22, "Male", transform=ax.get_xaxis_transform(),
+                ha="center", va="top", fontsize=7.5, fontweight="bold")
+        ax.text(2.78, -0.22, "Female", transform=ax.get_xaxis_transform(),
+                ha="center", va="top", fontsize=7.5, fontweight="bold")
     ax.set_ylabel(ylabel, fontsize=8)
-    ax.set_title(title, fontsize=9, fontweight="bold" if len(title) < 25 else "normal")
+    ax.set_title(title, fontsize=9, fontweight="bold", pad=8)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.spines["left"].set_linewidth(0.8)
     ax.spines["bottom"].set_linewidth(0.8)
-    ax.tick_params(direction="out", length=3, width=0.8, labelsize=8)
+    ax.tick_params(axis="y", direction="out", length=3, width=0.8, labelsize=8)
+    ax.tick_params(axis="x", direction="out", length=3, width=0.8, labelsize=6.8)
     ax.grid(False)
 
     # Smart Y limits and clean ticks
@@ -178,28 +202,65 @@ def plot_sex_bar_scatter(ax, data, y_col, title, ylabel,
             ax.set_ylim(lo - rng * 0.2, hi + rng * 0.25)
     apply_clean_yticks(ax)
 
-    # ── Significance brackets ──────────────────────────────────────────────
+    # ── Significance brackets ──
     if show_pval_bracket:
         ylo, yhi = ax.get_ylim()
         y_range  = yhi - ylo
+        p_m, p_f = np.nan, np.nan
+        if stat_mode == "mwu":
+            if "WT-M" in group_vals and "I80T/+-M" in group_vals:
+                _, p_m = mann_whitney(group_vals["WT-M"], group_vals["I80T/+-M"])
+            if "WT-F" in group_vals and "I80T/+-F" in group_vals:
+                _, p_f = mann_whitney(group_vals["WT-F"], group_vals["I80T/+-F"])
+        else:
+            anv_path = os.path.join(PAPER_DATA_DIR, "Stats_Results_Sex_Differences_LME_ANOVA.csv")
+            ph_path  = os.path.join(PAPER_DATA_DIR, "Stats_Results_Sex_Differences_LME_PostHoc.csv")
+            col_to_panel = {
+                "Input_Resistance_MOhm": "Somatic Input Resistance",
+                "FI_Midpoint": "Somatic Excitability",
+                "Midpoint": "Somatic Excitability",
+                "Plateau_Area": "Dendritic Excitability",
+                "GABAB_Area_Abs": "ECIII GABAB Area",
+                "Sum_All_Dark": "Circadian Activity",
+                "Distance (m)": "Open Field Locomotion" if "Open Field" in title else "T-Maze Distance",
+                "Center_Outer_Time_Ratio": "Open Field Anxiety",
+                "Total_Arm_Entries": "T-Maze Entries",
+                "Percent_Alternations": "T-Maze Alternations",
+                "Testing_DI": "OLM",
+            }
+            panel_key = col_to_panel.get(y_col)
+            if panel_key and os.path.exists(anv_path):
+                anv = pd.read_csv(anv_path)
+                sub_g = anv[(anv["Figure_Panel"] == panel_key) & (anv["Effect"] == "Genotype")]
+                sub_i = anv[(anv["Figure_Panel"] == panel_key) & (anv["Effect"] == "Genotype:Sex")]
+                p_g   = float(sub_g["P_Value"].iloc[0]) if not sub_g.empty else np.nan
+                p_int = float(sub_i["P_Value"].iloc[0]) if not sub_i.empty else np.nan
+                gate_ok = (pd.notna(p_int) and p_int < 0.05) if stat_mode == "lme_interaction" else (
+                    (pd.notna(p_g) and p_g < 0.05) or (pd.notna(p_int) and p_int < 0.05)
+                )
+                if gate_ok and os.path.exists(ph_path):
+                    ph = pd.read_csv(ph_path)
+                    sub_p = ph[(ph["Figure_Panel"] == panel_key) & (ph["Direction"] == "Genotype within Sex")]
+                    for _, r in sub_p.iterrows():
+                        if str(r["Stratum"]) == "M": p_m = float(r["p_adjusted"])
+                        elif str(r["Stratum"]) == "F": p_f = float(r["p_adjusted"])
 
-        # Male comparison: WT-M (idx=0) vs I80T/+-M (idx=2)
-        wt_m  = data[data["SexGeno"] == "WT-M"][y_col].dropna().values
-        mut_m = data[data["SexGeno"] == "I80T/+-M"][y_col].dropna().values
-        u_m, p_m = mann_whitney(wt_m, mut_m)
-        if not np.isnan(p_m):
-            y_br_m = yhi - y_range * 0.05
-            draw_significance(ax, 0, 2, p_m, y_br_m, bracket=True)
-            stats_out.append(dict(Comparison="WT-M vs I80T/+-M", U=u_m, P=p_m, Sig=p_to_sig(p_m)))
+        xm1, xm2 = (x_coords[0], x_coords[1]) if paired_layout else (0, 2)
+        xf1, xf2 = (x_coords[2], x_coords[3]) if paired_layout else (1, 3)
 
-        # Female comparison: WT-F (idx=1) vs I80T/+-F (idx=3)
-        wt_f  = data[data["SexGeno"] == "WT-F"][y_col].dropna().values
-        mut_f = data[data["SexGeno"] == "I80T/+-F"][y_col].dropna().values
-        u_f, p_f = mann_whitney(wt_f, mut_f)
-        if not np.isnan(p_f):
-            y_br_f = yhi - y_range * 0.12
-            draw_significance(ax, 1, 3, p_f, y_br_f, bracket=True)
-            stats_out.append(dict(Comparison="WT-F vs I80T/+-F", U=u_f, P=p_f, Sig=p_to_sig(p_f)))
+        # Place bracket cleanly above each pair's own max data point (when paired)
+        def _pair_y(g1, g2, fallback_y):
+            vals = [v for g in (g1, g2) if g in group_vals for v in group_vals[g]]
+            return (max(vals) + y_range * 0.06) if vals else fallback_y
+
+        if pd.notna(p_m) and p_m < 0.05:
+            y_br_m = _pair_y("WT-M", "I80T/+-M", yhi - y_range * 0.08) if paired_layout else (yhi - y_range * 0.05)
+            draw_significance(ax, xm1, xm2, p_m, y_br_m, bracket=True)
+            stats_out.append(dict(Comparison=f"WT-M vs I80T/+-M ({stat_mode})", P=p_m, Sig=p_to_sig(p_m)))
+        if pd.notna(p_f) and p_f < 0.05:
+            y_br_f = _pair_y("WT-F", "I80T/+-F", yhi - y_range * 0.08) if paired_layout else (yhi - y_range * 0.12)
+            draw_significance(ax, xf1, xf2, p_f, y_br_f, bracket=True)
+            stats_out.append(dict(Comparison=f"WT-F vs I80T/+-F ({stat_mode})", P=p_f, Sig=p_to_sig(p_f)))
 
     return stats_out
 

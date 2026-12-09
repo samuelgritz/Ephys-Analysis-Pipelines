@@ -10,10 +10,11 @@
 #   - E:I Imbalance — WT vs GNB1 per pathway
 #
 # STATISTICAL MODEL:
-#   Linear Mixed Effects (LME) with nested random effects:
-#     response ~ Genotype * ISI_Time + (1 | Animal/Subject)
+#   Linear Mixed Effects (LME) with random intercepts for Animal and Cell (Subject),
+#   no random slopes (per Bolker GLMM FAQ; Subject IDs are globally unique across Animals):
+#     response ~ Genotype * ISI_Time + (1 | Animal) + (1 | Subject)
 #   Animal = date portion of Cell_ID (each date = one mouse)
-#   Subject = Cell_ID (each cell nested within an animal)
+#   Subject = Cell_ID (globally unique cell identifier)
 #
 # FDR CORRECTION LOGIC:
 #   For each ANALYSIS (e.g. Excitation) × PATHWAY (e.g. Perforant):
@@ -392,7 +393,7 @@ for (pathway_code in c("1", "2", "3")) {
     
   result_gab <- run_lmer_analysis(
     data = gabazine_data,
-    formula_str = "Gabazine_Amplitude ~ Genotype + Genotype * ISI_Time + (1 | Animal/Subject)",
+    formula_str = "Gabazine_Amplitude ~ Genotype + Genotype * ISI_Time + (1 | Animal) + (1 | Subject)",
     analysis_name = "Gabazine_Amplitude",
     pathway_name = pathway_name,
     comparison_name = "WT_vs_GNB1",
@@ -417,7 +418,7 @@ for (pathway_code in c("1", "2", "3")) {
     
   result_ctrl <- run_lmer_analysis(
     data = control_data,
-    formula_str = "Control_Amplitude ~ Genotype + Genotype * ISI_Time + (1 | Animal/Subject)",
+    formula_str = "Control_Amplitude ~ Genotype + Genotype * ISI_Time + (1 | Animal) + (1 | Subject)",
     analysis_name = "Control_Amplitude",
     pathway_name = pathway_name,
     comparison_name = "WT_vs_GNB1_Control",
@@ -438,7 +439,7 @@ for (pathway_code in c("1", "2", "3")) {
   wt_data <- E_I_experiment_long %>% filter(Pathway == pathway_code & Genotype == "WT")
   result_wt <- run_lmer_analysis(
     data = wt_data,
-    formula_str = "EPSP_Amplitude ~ Drug + Drug * ISI_Time + (1 | Animal/Subject)",
+    formula_str = "EPSP_Amplitude ~ Drug + Drug * ISI_Time + (1 | Animal) + (1 | Subject)",
     analysis_name = "EPSP_Amplitude",
     pathway_name = pathway_name,
     comparison_name = "WT_Control_vs_Gabazine",
@@ -459,7 +460,7 @@ for (pathway_code in c("1", "2", "3")) {
   gnb1_data <- E_I_experiment_long %>% filter(Pathway == pathway_code & Genotype == "GNB1")
   result_gnb1 <- run_lmer_analysis(
     data = gnb1_data,
-    formula_str = "EPSP_Amplitude ~ Drug + Drug * ISI_Time + (1 | Animal/Subject)",
+    formula_str = "EPSP_Amplitude ~ Drug + Drug * ISI_Time + (1 | Animal) + (1 | Subject)",
     analysis_name = "EPSP_Amplitude",
     pathway_name = pathway_name,
     comparison_name = "GNB1_Control_vs_Gabazine",
@@ -513,7 +514,7 @@ for (pathway_name in c("Perforant", "Schaffer", "Basal_Stratum_Oriens")) {
   
   result <- run_lmer_analysis(
     data = supra_data,
-    formula_str = "Gabazine_Supralinearity ~ Genotype + Genotype * ISI_Time + (1 | Animal/Subject)",
+    formula_str = "Gabazine_Supralinearity ~ Genotype + Genotype * ISI_Time + (1 | Animal) + (1 | Subject)",
     analysis_name = "Gabazine_Supralinearity",
     pathway_name = pathway_name,
     comparison_name = "WT_vs_GNB1",
@@ -567,7 +568,7 @@ for (pathway_name in c("Perforant", "Schaffer", "Basal_Stratum_Oriens")) {
   
   result <- run_lmer_analysis(
     data = ei_data,
-    formula_str = "E_I_Imbalance ~ Genotype + Genotype * ISI_Time + (1 | Animal/Subject)",
+    formula_str = "E_I_Imbalance ~ Genotype + Genotype * ISI_Time + (1 | Animal) + (1 | Subject)",
     analysis_name = "E_I_Imbalance",
     pathway_name = pathway_name,
     comparison_name = "WT_vs_GNB1",
@@ -641,7 +642,7 @@ if (file.exists(file_name_inh)) {
     
     result <- run_lmer_analysis(
       data = subset_data,
-      formula_str = "Inhibition_Amplitude ~ Genotype + Genotype * ISI_Time + (1 | Animal/Subject)",
+      formula_str = "Inhibition_Amplitude ~ Genotype + Genotype * ISI_Time + (1 | Animal) + (1 | Subject)",
       analysis_name = "Inhibition_Amplitude",
       pathway_name = pathway_name,
       comparison_name = "WT_vs_GNB1",
@@ -719,7 +720,7 @@ if (file.exists(file_name_gabab)) {
     
     result <- run_lmer_analysis(
       data = subset_data,
-      formula_str = "GABAB_Area ~ Genotype + Genotype * ISI_Time + (1 | Animal/Subject)",
+      formula_str = "GABAB_Area ~ Genotype + Genotype * ISI_Time + (1 | Animal) + (1 | Subject)",
       analysis_name = "GABAB_Area",
       pathway_name = pathway_name,
       comparison_name = "WT_vs_GNB1",

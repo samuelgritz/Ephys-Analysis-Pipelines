@@ -25,20 +25,35 @@ PROJECT_DATA_FOLDER = 'All_Combined_Data'
 
 if __name__ == "__main__":
 
-    # --- 1. Load Master Dataframe ---
-    # Priority 1: Check current directory (Repository Root)
-    if os.path.exists('master_df.csv'):
-        master_df_path = 'master_df.csv'
-        print(f"✓ Found Master DF in current directory.")
-        
-    # Priority 2: Check parent directory (In case script is in a subfolder)
-    elif os.path.exists('../master_df.csv'):
-        master_df_path = '../master_df.csv'
-        print(f"✓ Found Master DF in parent directory.")
-        
-    # Priority 3: Fallback to manual input
+    # --- 0. Paper Version Selection ---
+    print("=" * 70)
+    print("SELECT PAPER VERSION")
+    print("=" * 70)
+    print("  [1] Original  — Process original paper data")
+    print("  [2] Revisions — Process revision experiment data")
+    while True:
+        choice = input("\nEnter 1 or 2: ").strip()
+        if choice in ('1', '2'):
+            break
+        print("❌ Invalid choice. Enter 1 or 2.")
+    paper_version = 'Original' if choice == '1' else 'Revisions'
+    print(f"\n✓ Selected: {paper_version}\n")
+
+    # Set output directory based on paper version
+    if paper_version == 'Revisions':
+        ei_output_dir = 'paper_data/Paper_Revision_data/E_I_data'
     else:
-        print(f"\n⚠ Could not find 'master_df.csv' in the local repository.")
+        ei_output_dir = 'paper_data/E_I_data'
+    os.makedirs(ei_output_dir, exist_ok=True)
+
+    # --- 1. Load Master Dataframe ---
+    # Priority 1: Box Drive (live canonical master_df.csv)
+    # Priority 2/3: Local repository root or parent directory (fallback)
+    master_df_path, master_df_source = box_utils.get_master_df_path()
+    if master_df_path:
+        print(f"✓ Found Master DF in {master_df_source}.")
+    else:
+        print(f"\n⚠ Could not find 'master_df.csv' on Box Drive or in the local repository.")
         while True:
             user_input = input("Please drag and drop 'master_df.csv' here: ").strip()
             clean_path = user_input.replace('"', '').replace("'", "")
@@ -62,9 +77,23 @@ if __name__ == "__main__":
     master_df = master_df[inclusion_mask & notes_mask].copy()
     print(f"✓ Filtered Master DF: {len(master_df)} cells meet E-I inclusion criteria (Inclusion='Yes' and Experiment Notes contains: {', '.join(notes_patterns)})")
 
+    # --- Filter by Paper Version ---
+    if 'Paper Version' in master_df.columns:
+        master_df = master_df[master_df['Paper Version'].astype(str).str.strip() == paper_version].copy()
+        print(f"✓ Filtered to '{paper_version}': {len(master_df)} cells.")
+    else:
+        print(f"⚠ 'Paper Version' column not found — using all {len(master_df)} cells.")
+
     # --- 2. Get Data Directory (Box Compatible) ---
     # Hardcoded path to avoid interactive prompts
     data_path = "/Users/samgritz/Library/CloudStorage/Box-Box/Milstein-Shared/Sam/GNB1_Paper_Data/Electrophysiology_Experiments/All_Combined_Data"
+    if paper_version == 'Revisions':
+        # For Revisions, prefer the dedicated revisions processed_data folder (same as the Plateau
+        # script). All_Combined_Data is a separate copy that does not receive new revision cells.
+        rev_data_path = os.path.join(box_utils.get_box_root(), 'Milstein-Shared', 'Sam', 'GNB1_Paper_Data',
+                                     'paper_revisions_experiments', 'processed_data')
+        if os.path.exists(rev_data_path):
+            data_path = rev_data_path
     
     if not os.path.exists(data_path):
         print(f"❌ Error: Data path not found: {data_path}")
@@ -121,10 +150,10 @@ if __name__ == "__main__":
         data_dir=data_path,
         unitary_stim_starts_dict=unitary_stim_starts_dict,
         ISI_times_dict_mapping=ISI_times_dict_mapping,
-        output_path_amplitudes='paper_data/E_I_data/E_I_amplitudes.csv',
-        output_path_traces='paper_data/E_I_data/E_I_traces_for_plotting.pkl',
+        output_path_amplitudes=os.path.join(ei_output_dir, 'E_I_amplitudes.csv'),
+        output_path_traces=os.path.join(ei_output_dir, 'E_I_traces_for_plotting.pkl'),
         export_R_formats=True,
-        base_output_path_R='paper_data/E_I_data/E_I',
+        base_output_path_R=os.path.join(ei_output_dir, 'E_I'),
         interactive=False
     )
     
@@ -155,7 +184,7 @@ if __name__ == "__main__":
         print(f"Merging {len(basal_amplitudes_df)} basal pathway entries into main data...")
         
         # Reload main amplitudes
-        main_amplitudes = pd.read_csv('paper_data/E_I_data/E_I_amplitudes.csv')
+        main_amplitudes = pd.read_csv(os.path.join(ei_output_dir, 'E_I_amplitudes.csv'))
         
         # CRITICAL: Remove any existing basal data before merging fresh basal data
         # This prevents accumulation from previous runs
@@ -167,13 +196,13 @@ if __name__ == "__main__":
         # Merge fresh basal data
         combined_amplitudes = pd.concat([main_amplitudes_no_basal, basal_amplitudes_df], ignore_index=True)
         
-        combined_amplitudes.to_csv('paper_data/E_I_data/E_I_amplitudes.csv', index=False)
+        combined_amplitudes.to_csv(os.path.join(ei_output_dir, 'E_I_amplitudes.csv'), index=False)
         print(f"✓ Merged data saved: {len(combined_amplitudes)} total entries ({len(main_amplitudes_no_basal)} apical + {len(basal_amplitudes_df)} basal)")
         
         
         # Merge trace DataFrames
         # Load main traces as DataFrame
-        main_traces_df = pd.read_pickle('paper_data/E_I_data/E_I_traces_for_plotting.pkl')
+        main_traces_df = pd.read_pickle(os.path.join(ei_output_dir, 'E_I_traces_for_plotting.pkl'))
         
         # Convert basal_traces_dict to DataFrame rows
         basal_rows = []
@@ -225,7 +254,7 @@ if __name__ == "__main__":
         
         basal_traces_df = pd.DataFrame(basal_rows)
         combined_traces_df = pd.concat([main_traces_df, basal_traces_df], ignore_index=True)
-        combined_traces_df.to_pickle('paper_data/E_I_data/E_I_traces_for_plotting.pkl')
+        combined_traces_df.to_pickle(os.path.join(ei_output_dir, 'E_I_traces_for_plotting.pkl'))
         print(f"✓ Merged trace data saved ({len(main_traces_df)} apical + {len(basal_traces_df)} basal = {len(combined_traces_df)} total)")
 
         
@@ -234,11 +263,11 @@ if __name__ == "__main__":
         from analysis_utils import export_E_I_data_with_R_format_options
         
         # Reload the updated amplitudes with basal data
-        combined_df = pd.read_csv('paper_data/E_I_data/E_I_amplitudes.csv')
+        combined_df = pd.read_csv(os.path.join(ei_output_dir, 'E_I_amplitudes.csv'))
         
         # Create R formats (includes all 3 pathways)
         from analysis_utils import export_E_I_data_with_R_format_options
-        export_E_I_data_with_R_format_options(combined_df, base_output_path='paper_data/E_I_data/E_I', interactive=False)
+        export_E_I_data_with_R_format_options(combined_df, base_output_path=os.path.join(ei_output_dir, 'E_I'), interactive=False)
         
         print(f"\n✓ Basal pathway integrated into main E:I data")
     else:
@@ -251,8 +280,8 @@ if __name__ == "__main__":
     
     from analysis_utils import generate_EI_summary_files
     generate_EI_summary_files(
-        amplitudes_csv_path='paper_data/E_I_data/E_I_amplitudes.csv',
-        output_dir='paper_data/E_I_data'
+        amplitudes_csv_path=os.path.join(ei_output_dir, 'E_I_amplitudes.csv'),
+        output_dir=ei_output_dir
     )
     
     print("\n✓ All analyses complete.")

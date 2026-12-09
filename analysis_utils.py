@@ -624,9 +624,21 @@ def get_AP_and_AHP_rheobase_properties_data_and_traces(master_df, data_dir, AP_p
             num_aps = len(raw_indices)
             AP_threshold_idx = raw_indices[0]
 
-            # Extract Trace (200ms)
+            # Extract Trace (200ms), strictly capped before depolarizing current-step offset
             current_rheobase_trace = data_df.iloc[parsed_sweep]['sweep']
             trace_end_idx_full = AP_threshold_idx + int(AP_trace_end * sampling_rate / 1000)
+            sc_raw_rheo = data_df.iloc[parsed_sweep].get('stim_command', None)
+            if sc_raw_rheo is not None:
+                try:
+                    sc_arr = np.asarray(sc_raw_rheo[0] if isinstance(sc_raw_rheo, (list, tuple)) else sc_raw_rheo, dtype=float)
+                    if sc_arr.ndim == 1 and len(sc_arr) == len(current_rheobase_trace):
+                        pos_step_idx = np.where(sc_arr > 10)[0]
+                        if len(pos_step_idx) > 0:
+                            step_end_idx = int(pos_step_idx[-1])
+                            if step_end_idx > AP_threshold_idx:
+                                trace_end_idx_full = min(trace_end_idx_full, step_end_idx)
+                except Exception:
+                    pass
             if trace_end_idx_full > len(current_rheobase_trace):
                  trace_end_idx_full = len(current_rheobase_trace)
                  
@@ -678,8 +690,25 @@ def get_AP_and_AHP_rheobase_properties_data_and_traces(master_df, data_dir, AP_p
             AP_threshold_value = np.nan
             ahp_end_idx = np.nan
 
-            # Only calculate AHP if 3 or fewer APs
-            if num_aps <= 3:
+            # Physiological AP-detection sanity check (exclude corrupted threshold / sub-0.4 ms artifact detections)
+            def _first_scalar(v):
+                if isinstance(v, (list, tuple, np.ndarray)) and len(v) > 0:
+                    return v[0][0] if isinstance(v[0], (list, tuple, np.ndarray)) else v[0]
+                return v
+            _raw_thresh = _first_scalar(current_analysis_data_AP.get('AP_threshold', np.nan))
+            _raw_hw     = _first_scalar(current_analysis_data_AP.get('AP_halfwidth', np.nan))
+            try:
+                _t_f = float(_raw_thresh) if _raw_thresh is not None else np.nan
+                _hw_f = float(_raw_hw) if _raw_hw is not None else np.nan
+            except Exception:
+                _t_f, _hw_f = np.nan, np.nan
+            ap_waveform_valid = (
+                (not np.isnan(_t_f) and (-60.0 <= _t_f <= -30.0)) and
+                (np.isnan(_hw_f) or _hw_f >= 0.4)
+            )
+
+            # Only calculate AHP if 3 or fewer APs AND AP waveform detection is physiologically valid
+            if num_aps <= 3 and ap_waveform_valid:
                 AP_threshold_value = None
                 if 'AP_threshold' in current_analysis_data_AP:
                     val = current_analysis_data_AP['AP_threshold']
@@ -764,11 +793,14 @@ def get_AP_and_AHP_rheobase_properties_data_and_traces(master_df, data_dir, AP_p
                     fine_FI_stim_properties[cell_id][key] = []
 
                 if key in current_analysis_data_AP:
-                    value = current_analysis_data_AP[key]
-                    if isinstance(value, (list, tuple, np.ndarray)) and len(value) > 0:
-                        val_to_store = value[0][0] if isinstance(value[0], (list, tuple, np.ndarray)) else value[0]
+                    if not ap_waveform_valid and key in ('AP_threshold', 'AP_size', 'AP_halfwidth'):
+                        val_to_store = np.nan
                     else:
-                        val_to_store = value
+                        value = current_analysis_data_AP[key]
+                        if isinstance(value, (list, tuple, np.ndarray)) and len(value) > 0:
+                            val_to_store = value[0][0] if isinstance(value[0], (list, tuple, np.ndarray)) else value[0]
+                        else:
+                            val_to_store = value
                     fine_FI_stim_properties[cell_id][key].append(val_to_store)
         
         except Exception as e:
@@ -968,23 +1000,22 @@ def get_firing_rate_data(dir_path, master_df=None):
                 if 'analysis_dict' not in data: 
                     continue
 
-                FI_plot_data_unique = {}
+                FI_plot_data_lists = {}
                 
                 for analysis in data['analysis_dict']:
                     coarse_f_I = analysis.get('Coarse_FI') or analysis.get('IV_stim')
                     if not coarse_f_I: 
                         continue
                     
-                    # Round currents
-                    current_amplitudes = np.round(np.unique(coarse_f_I['current_amplitudes']), 1)
-                    firing_rates = np.unique(coarse_f_I['firing_rates'])
+                    # Keep paired current-rate order intact and take true mean across duplicate sweeps
+                    current_amplitudes = np.round(np.atleast_1d(coarse_f_I['current_amplitudes']).astype(float), 1)
+                    firing_rates = np.atleast_1d(coarse_f_I['firing_rates']).astype(float)
 
-                    # Average rates if multiple sweeps exist for same current
                     for amp, rate in zip(current_amplitudes, firing_rates):
-                        if amp in FI_plot_data_unique:
-                            FI_plot_data_unique[amp] = (FI_plot_data_unique[amp] + rate) / 2
-                        else:
-                            FI_plot_data_unique[amp] = rate
+                        if not np.isnan(amp) and not np.isnan(rate):
+                            FI_plot_data_lists.setdefault(float(amp), []).append(float(rate))
+
+                FI_plot_data_unique = {amp: float(np.mean(rates)) for amp, rates in FI_plot_data_lists.items()}
 
                 if FI_plot_data_unique:
                     FI_data[cell_id] = FI_plot_data_unique
@@ -1191,34 +1222,34 @@ def get_FI_ISI_times(dir_path, master_df=None):
 
 def convert_ISI_to_list_format(ISI_data):
     """
-    Flatten ISI data into a single sorted list of all ISIs per cell.
+    Flatten ISI data into a single list per cell preserving chronological spike order (AP 2, 3, 4, ...).
     """
     ISI_lists = {}
     for cell_id in ISI_data:
         all_isi_times = []
-        for amp in ISI_data[cell_id]:
-            for isi_num, val in ISI_data[cell_id][amp].items():
+        for amp in sorted(ISI_data[cell_id].keys()):
+            for isi_num in sorted(ISI_data[cell_id][amp].keys()):
+                val = ISI_data[cell_id][amp][isi_num]
                 if not pd.isna(val):
-                    all_isi_times.append(val)
-        ISI_lists[cell_id] = sorted(all_isi_times)
+                    all_isi_times.append(float(val))
+        ISI_lists[cell_id] = all_isi_times
     return ISI_lists
 
 def calculate_ISI_adaptation_slopes(ISI_data):
     """
-    Calculate adaptation slope based on the first 7 ISIs found across all sweeps.
+    Calculate adaptation slope based on the first 7 chronological ISIs in the selected sweep.
     """
     ISI_slopes = {}
     for cell_id in ISI_data:
         all_isi_times = []
-        for amp in ISI_data[cell_id]:
-            for isi_num, val in ISI_data[cell_id][amp].items():
+        for amp in sorted(ISI_data[cell_id].keys()):
+            for isi_num in sorted(ISI_data[cell_id][amp].keys()):
+                val = ISI_data[cell_id][amp][isi_num]
                 if not pd.isna(val):
-                    all_isi_times.append(val)
+                    all_isi_times.append(float(val))
         
-        sorted_times = sorted(all_isi_times)
-        
-        if len(sorted_times) >= 7:
-            slope = np.nanmean(np.diff(sorted_times[:7]))
+        if len(all_isi_times) >= 7:
+            slope = np.nanmean(np.diff(all_isi_times[:7]))
             ISI_slopes[cell_id] = slope
         else:
             ISI_slopes[cell_id] = np.nan
@@ -1327,6 +1358,9 @@ def analyze_fi_midpoint(FI_plotting_format):
                 ss_tot = np.sum((rates - np.mean(rates))**2)
                 r_squared = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0
                 
+                # Exclude fits whose sigmoid midpoint extrapolates beyond the cell's maximum tested current
+                if popt[1] < min(currents) or popt[1] > max(currents):
+                    continue
                 sigmoid_results.append({
                     'Cell_ID': row['Cell_ID'],
                     'Genotype': genotype,
@@ -1613,10 +1647,19 @@ def get_vm_and_rin_from_test_pulses(data_dir, master_df=None,
         except Exception:
             continue
 
-        first_vm  = None
-        first_rin = None
+        vm_list  = []
+        rin_list = []
+        _drug_keywords = ('gabazine', 'ml297', 'ml-297', 'etx', 'baclofen',
+                          'tertiapin', 'cgp', 'quinidine', 'ttx', 'apv', 'nbqx')
 
         for _, row in df.iterrows():
+            # Skip pharmacological/drug sweeps when measuring baseline passive input resistance
+            md = row.get('stimulus_metadata_dict', None)
+            if isinstance(md, dict):
+                cond_str = str(md.get('condition', '')).lower()
+                if any(dk in cond_str for dk in _drug_keywords):
+                    continue
+
             sweep_raw = row.get('sweep', None)
             sc_raw    = row.get('stim_command', None)
             acq_freq  = float(row.get('acquisition_frequency', 20000))
@@ -1672,29 +1715,30 @@ def get_vm_and_rin_from_test_pulses(data_dir, master_df=None,
             if vm_rest >= vm_rest_threshold:   # exclude depolarised / unhealthy cells
                 continue
 
-            # --- Rin: peak deflection within pulse window (limit to first 100 ms) ---
-            # Enforce exactly a 100 ms measurement window to standardize calculations
+            # --- Rin: steady-state voltage deflection (60-98 ms of the 100 ms pulse) ---
             p_end_calc = min(p_end, p_start + int(100.0 / dt_ms) - 1)
-            peak_v   = float(np.min(sweep[p_start:p_end_calc + 1]))   # hyperpolarising pulse → min
-            delta_v  = peak_v - vm_rest
+            ss_start   = p_start + int(60.0 / dt_ms)
+            ss_end     = min(p_end_calc, p_start + int(98.0 / dt_ms))
+            if ss_end <= ss_start:
+                continue
+            steady_v = float(np.mean(sweep[ss_start:ss_end + 1]))
+            delta_v  = steady_v - vm_rest
 
             if detected_amp == 0:
                 continue
             rin = (delta_v / detected_amp) * 1000.0   # MOhm
 
-            if rin <= 0:   # sanity check (negative pulse -> negative delta -> positive Rin)
+            if rin <= 0:   # sanity check (negative pulse -> negative delta -> positive Rin); >400 MOhm excluded at cell level
                 continue
 
-            # Successfully extracted Rin and Vm from the FIRST valid sweep
-            first_vm = vm_rest
-            first_rin = rin
-            break
+            vm_list.append(vm_rest)
+            rin_list.append(rin)
 
-        if first_vm is not None:
+        if len(rin_list) > 0:
             results[cell_id] = {
-                'Vm_rest_mV':            float(first_vm),
-                'Input_Resistance_MOhm': float(first_rin),
-                'n_sweeps':              1
+                'Vm_rest_mV':            float(np.mean(vm_list)),
+                'Input_Resistance_MOhm': float(np.mean(rin_list)),
+                'n_sweeps':              len(rin_list)
             }
 
     n_sweeps_total = sum(v['n_sweeps'] for v in results.values())
@@ -3490,6 +3534,8 @@ def parse_plateau_sweeps_column(sweeps_entry):
             elif current_key.lower() == 'ml297': current_key = 'ML297'
             elif current_key.lower() == 'gabazine': current_key = 'Gabazine'
             elif current_key.lower() in ['2-dg', '2dg']: current_key = '2-DG'
+            elif current_key.lower() in ['tertiapin', 'tertiapin-q']: current_key = 'Tertiapin'
+            elif current_key.lower() == 'dmso': current_key = 'DMSO'
             
             sweep_val = val.strip()
         else:
@@ -3718,7 +3764,7 @@ def categorize_and_extract_plateau_data(plateau_traces, master_df, plateau_thres
     # Standard threshold is positive (e.g. 20) as offset_trace starts at 0
     threshold_mv = plateau_threshold_mv
     
-    groups = ['Gabazine_Only', 'Before_ML297', 'After_ML297', 'Before_ETX', 'After_ETX', 'Before_2DG', 'After_2DG']
+    groups = ['Gabazine_Only', 'Before_ML297', 'After_ML297', 'Before_ETX', 'After_ETX', 'Before_2DG', 'After_2DG', 'Before_Tertiapin', 'After_Tertiapin', 'Before_DMSO', 'After_DMSO']
     for g in groups: final_traces_dict[g] = {}
 
     if 'Cell_ID' not in master_df.columns:
@@ -3754,6 +3800,18 @@ def categorize_and_extract_plateau_data(plateau_traces, master_df, plateau_thres
                 _extract_single_plateau_condition(cell_id, row, s, 'Before_ETX', plateau_traces, final_data_list, final_traces_dict, threshold_mv=threshold_mv)
             for s in sweeps_map['ETX']:
                 _extract_single_plateau_condition(cell_id, row, s, 'After_ETX', plateau_traces, final_data_list, final_traces_dict, threshold_mv=threshold_mv)
+
+        elif 'Tertiapin' in drugs_present and 'Gabazine' in drugs_present:
+            for s in sweeps_map['Gabazine']:
+                _extract_single_plateau_condition(cell_id, row, s, 'Before_Tertiapin', plateau_traces, final_data_list, final_traces_dict, threshold_mv=threshold_mv)
+            for s in sweeps_map['Tertiapin']:
+                _extract_single_plateau_condition(cell_id, row, s, 'After_Tertiapin', plateau_traces, final_data_list, final_traces_dict, threshold_mv=threshold_mv)
+
+        elif 'DMSO' in drugs_present and 'Gabazine' in drugs_present:
+            for s in sweeps_map['Gabazine']:
+                _extract_single_plateau_condition(cell_id, row, s, 'Before_DMSO', plateau_traces, final_data_list, final_traces_dict, threshold_mv=threshold_mv)
+            for s in sweeps_map['DMSO']:
+                _extract_single_plateau_condition(cell_id, row, s, 'After_DMSO', plateau_traces, final_data_list, final_traces_dict, threshold_mv=threshold_mv)
 
         elif 'Gabazine' in drugs_present and len(drugs_present) == 1:
              for s in sweeps_map['Gabazine']:

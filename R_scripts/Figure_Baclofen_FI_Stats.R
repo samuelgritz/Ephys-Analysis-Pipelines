@@ -40,7 +40,8 @@ if (require("lmerTest", quietly = TRUE)) {
   use_lmer <- TRUE
   cat("\n[Method] Using Linear Mixed-Effects Model (lmerTest)...\n")
   
-  model <- lmer(Difference_FR ~ Genotype + Genotype * Current_pA_Factor + (1 | Animal/Subject), data = df)
+  model <- lmer(Difference_FR ~ Genotype * Current_pA_Factor + (1 | Animal) + (1 | Subject), data = df)
+  if (lme4::isSingular(model)) cat("  [Note] Singular fit for Baclofen FI LME; keeping design-mandated random intercepts.\n")
   
   cat("\n--- ANOVA Table (Type III) ---\n")
   ano <- anova(model, type = 3)
@@ -50,24 +51,21 @@ if (require("lmerTest", quietly = TRUE)) {
   output_dir <- dirname(data_path)
   write.csv(as.data.frame(ano), file.path(output_dir, "Figure_5_FI_Stats_R_LMM.csv"))
   
-  # Post-hoc pairwise comparisons using emmeans
-  if (require("emmeans", quietly = TRUE)) {
-    cat("\n--- Post-Hoc Tests (Pairwise Genotype comparisons by Current) ---\n")
-    # Estimated Marginal Means for Genotype separated by Current
+  # Interaction-gated post-hoc pairwise comparisons using emmeans
+  int_row <- grep(":", rownames(ano))
+  int_p <- if (length(int_row) > 0) ano[int_row[1], "Pr(>F)"] else NA
+  if (require("emmeans", quietly = TRUE) && !is.na(int_p) && int_p < 0.05) {
+    cat(sprintf("\n--- Interaction Significant (p = %.4g) -> Post-Hoc Tests (Pairwise Genotype by Current) ---\n", int_p))
     emm <- emmeans(model, ~ Genotype | Current_pA_Factor)
-    
-    # Pairwise contrast WT vs GNB1 within each Current step
     posthoc <- pairs(emm)
-    
-    # Adjust across all 8 current steps using Holm-Bonferroni
     posthoc_adj <- summary(posthoc, by = NULL, adjust = "holm")
     print(posthoc_adj)
-    
-    # Save posthoc results
     write.csv(as.data.frame(posthoc_adj), file.path(output_dir, "Figure_5_FI_PostHoc_Stats.csv"), row.names = FALSE)
     cat("\n✓ Post-Hoc Stats saved to:", file.path(output_dir, "Figure_5_FI_PostHoc_Stats.csv"), "\n")
+  } else if (!is.na(int_p) && int_p >= 0.05) {
+    cat(sprintf("\n--- Interaction NOT significant (p = %.4f) -> Skipping post-hoc tests ---\n", int_p))
   } else {
-    cat("\n⚠ 'emmeans' package not installed. Skipping post-hoc tests. (Run 'install.packages(\"emmeans\")' to enable)\n")
+    cat("\n⚠ 'emmeans' package not installed. Skipping post-hoc tests.\n")
   }
   
 } else {

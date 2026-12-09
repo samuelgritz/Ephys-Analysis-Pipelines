@@ -164,7 +164,7 @@ if __name__ == "__main__":
             props_to_df(basal_GNB1, 'GNB1', 'Basal')
         ]
         
-        dendrite_props_export = pd.concat(props_dfs, ignore_index=True)
+        dendrite_props_export = pd.concat(props_dfs, ignore_index=True).drop_duplicates().reset_index(drop=True)
         dendrite_props_export.to_csv(os.path.join(OUTPUT_DIR, 'Dendrite_Properties_All.csv'), index=False)
         print(f"✓ Saved: Dendrite_Properties_All.csv")
     else:
@@ -179,8 +179,8 @@ if __name__ == "__main__":
     
     if os.path.exists(counts_file_path):
         counts_df = pd.read_csv(counts_file_path)
-        # Filter for WT/GNB1
-        counts_filtered = counts_df[counts_df['Genotype'].isin(['WT', 'GNB1'])].copy()
+        # Filter for WT/GNB1 and drop exact duplicates
+        counts_filtered = counts_df[counts_df['Genotype'].isin(['WT', 'GNB1'])].drop_duplicates().reset_index(drop=True)
         
         # Export
         counts_filtered.to_csv(os.path.join(OUTPUT_DIR, 'Apical_Subtypes_Counts.csv'), index=False)

@@ -67,6 +67,9 @@ plt.rcParams['axes.titlesize'] = 9
 plt.rcParams['xtick.labelsize'] = 8
 plt.rcParams['ytick.labelsize'] = 8
 plt.rcParams['legend.fontsize'] = 8
+plt.rcParams['svg.fonttype'] = 'none'
+plt.rcParams['pdf.fonttype'] = 42
+plt.rcParams['ps.fonttype'] = 42
 
 # ==================================================================================================
 # HELPERS
@@ -275,7 +278,7 @@ def plot_figure_1_behavior():
     ax_h = fig.add_subplot(gs_row4[1])
     add_subplot_label(ax_h, "I")
     if df_tmaze_entries is not None:
-        plot_bar_scatter(ax_h, df_tmaze_entries, 'Genotype', 'Distance (m)', 'Genotype', order=geno_order, ymax=50)
+        plot_bar_scatter(ax_h, df_tmaze_entries, 'Genotype', 'Distance (m)', 'Genotype', order=geno_order, ymax=58)
         ax_h.set_title('Distance Traveled', fontsize=8)
         ax_h.set_ylabel('Distance (m)')
         annotate_from_stats(ax_h, df_stats, "Fig 1I", "Distance", x1=0, x2=1, y_pos=get_safe_y(df_tmaze_entries['Distance (m)']))
@@ -321,7 +324,7 @@ def plot_figure_2_physiology():
     # ---------------------------------------------------------
     df_intrinsic = load_data('Physiology_Analysis', 'Intrinsic_properties.csv')
     df_ap_ahp = load_data('Physiology_Analysis', 'combined_AP_AHP_rheobase_analysis.csv')
-    df_stats = load_data('Physiology_Analysis', 'Stats_Results_Figure_2.csv')
+    df_stats = load_data('Physiology_Analysis', 'LME_Stats_Figure_2.csv')
 
     # Firing Rate & ISI (Unified CSV)
     df_FI = load_data('Firing_Rate', 'Firing_Rates_plotting_format.csv')
@@ -336,7 +339,7 @@ def plot_figure_2_physiology():
     isi_df_final = prepare_isi_curve_data(df_FI)
 
     # Standardize Genotypes
-    for df in [df_intrinsic, df_ap_ahp, df_FI, fi_df_final, isi_df_final, fi_midpoints_df]:
+    for df in [df_intrinsic, df_ap_ahp, df_FI, fi_df_final, fi_df_long, isi_df_final, fi_midpoints_df]:
         if df is not None and 'Genotype' in df.columns:
             df['Genotype'] = df['Genotype'].str.strip()
 
@@ -345,6 +348,7 @@ def plot_figure_2_physiology():
     df_ap_ahp = rename_genotype(df_ap_ahp)
     df_FI = rename_genotype(df_FI)
     fi_df_final = rename_genotype(fi_df_final)
+    fi_df_long = rename_genotype(fi_df_long)
     isi_df_final = rename_genotype(isi_df_final)
     fi_midpoints_df = rename_genotype(fi_midpoints_df)
 
@@ -605,7 +609,7 @@ def plot_figure_2_physiology():
     if fi_df_final is not None:
         for genotype in fi_df_final['Genotype'].unique():
             subset = fi_df_final[fi_df_final['Genotype'] == genotype]
-            n_cells = len(df_FI[df_FI['Genotype'] == genotype])
+            n_cells = int(fi_df_long[fi_df_long['Genotype'] == genotype]['Cell_ID'].nunique()) if fi_df_long is not None and 'Cell_ID' in fi_df_long.columns else len(df_FI[df_FI['Genotype'] == genotype])
             color = COLORS.get(genotype, 'gray')
             ax_e.errorbar(
                 subset['Current'].to_numpy(), subset['mean_rate'].to_numpy(),
@@ -680,7 +684,7 @@ def plot_figure_2_physiology():
         for genotype in isi_df_final['Genotype'].unique():
             subset = isi_df_final[isi_df_final['Genotype'] == genotype]
             subset = subset[(subset['Spike_Index'] >= 2) & (subset['Spike_Index'] <= 6)]
-            n_cells = len(df_FI[df_FI['Genotype'] == genotype])
+            n_cells = int(df_FI[(df_FI['Genotype'] == genotype) & df_FI['ISI_Times_List'].notna()].shape[0])
             color = COLORS.get(genotype, 'gray')
             y_col = 'mean_isi' if 'mean_isi' in subset.columns else 'mean'
             y_err = 'sem_isi'  if 'sem_isi'  in subset.columns else 'sem'
@@ -697,8 +701,8 @@ def plot_figure_2_physiology():
         ax_i.spines['top'].set_visible(False)
         ax_i.spines['right'].set_visible(False)
         ax_i.set_box_aspect(1)
-        ax_i.set_ylim(40, 65)
-        ax_i.set_yticks([40, 45, 50, 55, 60, 65])
+        ax_i.set_ylim(30, 65)
+        ax_i.set_yticks([30, 40, 50, 60])
         ax_i.legend(loc='upper left', frameon=False, fontsize=8)
     else:
         ax_i.text(0.5, 0.5, 'ISI Data Missing', ha='center', color='red')
@@ -733,7 +737,7 @@ def plot_figure_3_morphology():
     
     
     # Load Stats
-    df_stats = load_data('Morphology_Analysis', 'Stats_Results_Figure_3.csv')
+    df_stats = load_data('Morphology_Analysis', 'LME_Stats_Figure_3.csv')
         
     # Separate data by genotype
     # Rename GNB1 -> I80T/+ for display
@@ -746,8 +750,8 @@ def plot_figure_3_morphology():
     
     # Create figure with 7 panels: A (reconstructions), B (Basal Sholl), C (Apical Sholl), 
     #                               D (Basal CDF), E (Apical CDF), F (Branch Sum), G (Terminal Branches)
-    fig = plt.figure(figsize=(6.93, 7))  # 17.6cm width, taller for morphology
-    gs = fig.add_gridspec(3, 3, wspace=0.5, hspace=0.6, height_ratios=[1, 1, 1])
+    fig = plt.figure(figsize=(7.4, 7.2))
+    gs = fig.add_gridspec(3, 3, wspace=0.58, hspace=0.58, height_ratios=[1, 1, 1], width_ratios=[0.95, 1.15, 1.15])
     
     # Panel A: Placeholder for cell reconstructions (spans 3 rows)
     ax_reconstructions = fig.add_subplot(gs[:, 0])
@@ -764,19 +768,19 @@ def plot_figure_3_morphology():
     
     # Panel B: Basal Dendrites (Sholl)
     ax_basal = fig.add_subplot(gs[0, 1])
-    add_subplot_label(ax_basal, "B")
+    add_subplot_label(ax_basal, "B", x=-0.18, y=1.14)
     
     # Panel C: Apical Dendrites (Sholl)
     ax_apical = fig.add_subplot(gs[0, 2])
-    add_subplot_label(ax_apical, "C")
+    add_subplot_label(ax_apical, "C", x=-0.18, y=1.14)
     
     # Panel D: Basal Cumulative Distribution
     ax_basal_cdf = fig.add_subplot(gs[1, 1])
-    add_subplot_label(ax_basal_cdf, "D")
+    add_subplot_label(ax_basal_cdf, "D", x=-0.18, y=1.14)
     
     # Panel E: Apical Cumulative Distribution
     ax_apical_cdf = fig.add_subplot(gs[1, 2])
-    add_subplot_label(ax_apical_cdf, "E")
+    add_subplot_label(ax_apical_cdf, "E", x=-0.18, y=1.14)
     
     # Panels F and G will be created as subgrids later when plotting dendritic properties
     
@@ -787,11 +791,13 @@ def plot_figure_3_morphology():
     ax_basal.set_title('Basal Dendrites', fontsize=9)
     ax_basal.set_xlabel('Distance from Soma (μm)', fontsize=8)
     ax_basal.set_ylabel('Number of Intersections', fontsize=8)
-    ax_basal.set_ylim(bottom=0)
+    ax_basal.set_ylim(0, 17.5)
     ax_basal.yaxis.set_major_locator(plt.MaxNLocator(nbins=5, integer=True))
     ax_basal.spines['top'].set_visible(False)
     ax_basal.spines['right'].set_visible(False)
     ax_basal.legend(frameon=False, loc='upper right')
+    # Annotate LME Sholl Genotype main effect on Panel B (Basal)
+    annotate_from_stats(ax_basal, df_stats, 'Fig 3B', 'Basal Sholl Intersections', 10, 480, 16.4, bracket=True)
     
     # Plot Apical Dendrites
     plot_sholl_data(ax_apical, df_wt, 'WT', 'Apical', COLORS['WT'])
@@ -804,84 +810,52 @@ def plot_figure_3_morphology():
     ax_apical.spines['top'].set_visible(False)
     ax_apical.spines['right'].set_visible(False)
     ax_apical.legend(frameon=False, loc='upper right')
+    annotate_from_stats(ax_apical, df_stats, 'Fig 3C', 'Apical Sholl Intersections', 10, 720, ax_apical.get_ylim()[1] * 0.96, bracket=True)
     
-    # Plot Cumulative Distributions (Combined across sexes)
-    if df_cdf is not None:
-        error_multiplier = 5
-        
-        # Panel D: Basal Cumulative Distribution
-        basal_cdf = df_cdf[df_cdf['Dendrite_Type'] == 'Basal']
-        # Aggregate across sexes for each genotype
-        for genotype, group_df in basal_cdf.groupby('Genotype'):
-            color = COLORS.get(genotype, 'gray')
-            
-            # Average across sexes for each CDF_Bin
-            agg_data = group_df.groupby('CDF_Bin').agg({
-                'Radius_Quantile': 'mean',
-                'Radius_SEM': lambda x: np.sqrt(np.sum(x**2)) / len(x)  # Combined SEM
-            }).reset_index()
-            
-            x = agg_data['Radius_Quantile'].values
-            y = agg_data['CDF_Bin'].values
-            xerr = agg_data['Radius_SEM'].values * error_multiplier
-            xerr = np.nan_to_num(xerr, nan=0.0)
-            
-            ax_basal_cdf.errorbar(x, y, xerr=xerr, fmt='o-', color=color, 
-                                 markersize=1, capsize=0, label=genotype, alpha=0.8, linewidth=1)
-        
-        ax_basal_cdf.set_xlabel('Distance from Soma (μm)', fontsize=8)
-        ax_basal_cdf.set_ylabel('Cumulative Fraction \nof Intersections', fontsize=8)
-        ax_basal_cdf.set_title('Basal Dendrites', fontsize=9)
-        ax_basal_cdf.set_ylim(0, 1.05)
-        ax_basal_cdf.set_xlim(0, ax_basal_cdf.get_xlim()[1])
-        ax_basal_cdf.spines['top'].set_visible(False)
-        ax_basal_cdf.spines['right'].set_visible(False)
-        ax_basal_cdf.legend(frameon=False, loc='lower right', fontsize=8)
-        
-        # Add KS Test Stat
-        # Using bracket=False for simple text annotation
-        annotate_from_stats(ax_basal_cdf, df_stats, 'Fig 3D', 'Basal Sholl', 0.1, 0.1, 1.0, bracket=False)
-        
-        # Panel E: Apical Cumulative Distribution
-        apical_cdf = df_cdf[df_cdf['Dendrite_Type'] == 'Apical']
-        # Aggregate across sexes for each genotype
-        for genotype, group_df in apical_cdf.groupby('Genotype'):
-            color = COLORS.get(genotype, 'gray')
-            
-            # Average across sexes for each CDF_Bin
-            agg_data = group_df.groupby('CDF_Bin').agg({
-                'Radius_Quantile': 'mean',
-                'Radius_SEM': lambda x: np.sqrt(np.sum(x**2)) / len(x)  # Combined SEM
-            }).reset_index()
-            
-            x = agg_data['Radius_Quantile'].values
-            y = agg_data['CDF_Bin'].values
-            xerr = agg_data['Radius_SEM'].values * error_multiplier
-            xerr = np.nan_to_num(xerr, nan=0.0)
-            
-            ax_apical_cdf.errorbar(x, y, xerr=xerr, fmt='o-', color=color, 
-                                  markersize=1, capsize=0, label=genotype, alpha=0.8, linewidth=1)
-        
-        ax_apical_cdf.set_xlabel('Distance from Soma (μm)', fontsize=8)
-        ax_apical_cdf.set_ylabel('Cumulative Fraction \nof Intersections', fontsize=8)
-        ax_apical_cdf.set_title('Apical Dendrites ', fontsize=9)
-        ax_apical_cdf.set_ylim(0, 1.05)
-        ax_apical_cdf.set_xlim(0, ax_apical_cdf.get_xlim()[1])
-        ax_apical_cdf.spines['top'].set_visible(False)
-        ax_apical_cdf.spines['right'].set_visible(False)
-        ax_apical_cdf.legend(frameon=False, loc='lower right', fontsize=8)
-        
-        # Add KS Test Stat
-        annotate_from_stats(ax_apical_cdf, df_stats, 'Fig 3E', 'Apical Sholl', 0.1, 0.1, 1.0, bracket=False)
-    else:
-        # Add placeholders if CDF data is not available
-        ax_basal_cdf.text(0.5, 0.5, 'CDF Data Unavailable', ha='center', va='center', color='gray')
-        ax_basal_cdf.set_xticks([])
-        ax_basal_cdf.set_yticks([])
-        
-        ax_apical_cdf.text(0.5, 0.5, 'CDF Data Unavailable', ha='center', va='center', color='gray')
-        ax_apical_cdf.set_xticks([])
-        ax_apical_cdf.set_yticks([])
+    # Plot Per-Cell Equal-Weighted Cumulative Distributions across ALL cells in Sholl_Intersections_Raw.csv
+    # Original 20-quantile dot + horizontal SEM error-bar style (all cells included; true between-cell SEM, no dropped Sex=NaN cells)
+    def _plot_per_cell_cdf(ax, sholl_df, dend_type, title, n_bins=20):
+        sub = sholl_df[sholl_df['Radius'] < 0].copy() if dend_type == 'Basal' else sholl_df[sholl_df['Radius'] > 0].copy()
+        sub['AbsRadius'] = sub['Radius'].abs()
+        sub = sub[sub['Inters.'].notna()]
+        cdf_bins = np.arange(1.0, n_bins + 1.0) / n_bins
+        for geno in ['I80T/+', 'WT']:
+            g_sub = sub[sub['Genotype'] == geno]
+            cell_quantiles = []
+            for _, cell_df in g_sub.groupby('Cell_ID'):
+                radii_expanded = []
+                for _, r_row in cell_df.iterrows():
+                    cnt = int(r_row['Inters.'])
+                    if cnt > 0:
+                        radii_expanded.extend([float(r_row['AbsRadius'])] * cnt)
+                if radii_expanded:
+                    arr = np.asarray(radii_expanded, dtype=float)
+                    cell_quantiles.append(np.percentile(arr, cdf_bins * 100.0))
+            if not cell_quantiles:
+                continue
+            q_mat = np.asarray(cell_quantiles, dtype=float)
+            x = q_mat.mean(axis=0)
+            xerr = q_mat.std(axis=0, ddof=1) / np.sqrt(q_mat.shape[0]) if q_mat.shape[0] > 1 else np.zeros_like(x)
+            color = COLORS.get(geno, 'gray')
+            ax.errorbar(x, cdf_bins, xerr=xerr, fmt='o-', color=color,
+                        markersize=1.5, capsize=0, elinewidth=0.7,
+                        label=geno, alpha=0.85, linewidth=1.0)
+        ax.set_xlabel('Distance from Soma (μm)', fontsize=8)
+        ax.set_ylabel('Cumulative Fraction \nof Intersections', fontsize=8)
+        ax.set_title(title, fontsize=9)
+        ax.set_ylim(0, 1.05)
+        ax.set_xlim(0, ax.get_xlim()[1])
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        ax.legend(frameon=False, loc='lower right', fontsize=8)
+
+    # Panel D: Basal Cumulative Distribution (Exact Animal-Clustered Permutation KS Test)
+    _plot_per_cell_cdf(ax_basal_cdf, df_sholl, 'Basal', 'Basal Dendrites')
+    annotate_from_stats(ax_basal_cdf, df_stats, 'Fig 3D', 'Basal Sholl CDF', 200, 200, 0.96, bracket=False)
+
+    # Panel E: Apical Cumulative Distribution (Exact Animal-Clustered Permutation KS Test)
+    _plot_per_cell_cdf(ax_apical_cdf, df_sholl, 'Apical', 'Apical Dendrites')
+    annotate_from_stats(ax_apical_cdf, df_stats, 'Fig 3E', 'Apical Sholl CDF', 350, 350, 0.96, bracket=False)
     
     # Synchronize X-axis max values for panels that show the same data
     # B (ax_basal) and D (ax_basal_cdf) should have the same X-max
@@ -896,53 +870,56 @@ def plot_figure_3_morphology():
     
     # Plot Dendritic Properties
     if df_dend_props is not None:
-        # Create 2x2 grid for F and G
-        gs_F = gridspec.GridSpecFromSubplotSpec(1, 2, subplot_spec=gs[2, 1], wspace=0.6)
-        gs_G = gridspec.GridSpecFromSubplotSpec(1, 2, subplot_spec=gs[2, 2], wspace=0.6)
+        # Create 2x2 subgrids for F and G with clean spacing matching original Figure 3F/3G
+        gs_F = gridspec.GridSpecFromSubplotSpec(1, 2, subplot_spec=gs[2, 1], wspace=0.72)
+        gs_G = gridspec.GridSpecFromSubplotSpec(1, 2, subplot_spec=gs[2, 2], wspace=0.55)
         
+        def _style_morph_bar(ax, ylim_top, yticks, ylabel='', title='', label_letter=None):
+            ax.set_ylim(0, ylim_top)
+            ax.set_yticks(yticks)
+            ax.set_xlim(-0.55, 1.55)
+            ax.set_xticklabels(['WT', 'I80T/+'], fontsize=8)
+            ax.set_ylabel(ylabel, fontsize=8)
+            ax.set_title(title, fontsize=8.5, pad=6)
+            ax.set_xlabel('')
+            ax.spines['top'].set_visible(False)
+            ax.spines['right'].set_visible(False)
+            if label_letter is not None:
+                add_subplot_label(ax, label_letter, x=-0.55, y=1.18)
+
         # Panel F: Branch Sum (Total Branch Length)
         # F1: Basal Branch Sum
         ax_f_basal = fig.add_subplot(gs_F[0])
-        add_subplot_label(ax_f_basal, "F")
         df_basal_props = df_dend_props[df_dend_props['Dendrite_Type'] == 'Basal']
-        max_h = plot_bar_scatter(ax_f_basal, df_basal_props, 'Genotype', 'branch_sum', 'Genotype', order=['WT', 'I80T/+'])
-        annotate_from_stats(ax_f_basal, df_stats, 'Fig 3F (Left)', 'Basal Total Branch Length', 0, 1, max_h)
-        
-        ax_f_basal.set_ylabel('Total Branch Length ($\mu$m)', fontsize=8)
-        ax_f_basal.set_title('Basal', fontsize=8)
-        ax_f_basal.set_xlabel('')
-        ax_f_basal.set_ylim(bottom=0)  # branch lengths cannot be negative
+        plot_bar_scatter(ax_f_basal, df_basal_props, 'Genotype', 'branch_sum', 'Genotype',
+                         order=['WT', 'I80T/+'], bar_width=0.55, ymin=0, ymax=5000)
+        _style_morph_bar(ax_f_basal, 5000, [0, 2000, 4000],
+                         ylabel='Total Branch Length (μm)', title='Basal', label_letter='F')
+        annotate_from_stats(ax_f_basal, df_stats, 'Fig 3F (Left)', 'Basal Total Branch Length', 0, 1, 4150)
         
         # F2: Apical Branch Sum
         ax_f_apical = fig.add_subplot(gs_F[1])
         df_apical_props = df_dend_props[df_dend_props['Dendrite_Type'] == 'Apical']
-        max_h = plot_bar_scatter(ax_f_apical, df_apical_props, 'Genotype', 'branch_sum', 'Genotype', order=['WT', 'I80T/+'])
-        annotate_from_stats(ax_f_apical, df_stats, 'Fig 3F (Right)', 'Apical Total Branch Length', 0, 1, max_h)
-        ax_f_apical.set_ylabel('')
-        ax_f_apical.set_title('Apical', fontsize=8)
-        ax_f_apical.set_xlabel('')
-        ax_f_apical.set_ylim(bottom=0)
+        plot_bar_scatter(ax_f_apical, df_apical_props, 'Genotype', 'branch_sum', 'Genotype',
+                         order=['WT', 'I80T/+'], bar_width=0.55, ymin=0, ymax=14000)
+        _style_morph_bar(ax_f_apical, 14000, [0, 5000, 10000], ylabel='', title='Apical')
+        annotate_from_stats(ax_f_apical, df_stats, 'Fig 3F (Right)', 'Apical Total Branch Length', 0, 1, 13400)
         
         # Panel G: Number of Terminal Branches
         # G1: Basal Terminal Branches
         ax_g_basal = fig.add_subplot(gs_G[0])
-        add_subplot_label(ax_g_basal, "G")
-        max_h = plot_bar_scatter(ax_g_basal, df_basal_props, 'Genotype', 'N_terminal_branches', 'Genotype', order=['WT', 'I80T/+'])
-        annotate_from_stats(ax_g_basal, df_stats, 'Fig 3G (Left)', 'Basal Terminal Branches', 0, 1, max_h)
-        
-        ax_g_basal.set_ylabel('Number of Terminal Branches', fontsize=8)
-        ax_g_basal.set_title('Basal', fontsize=8)
-        ax_g_basal.set_xlabel('')
-        ax_g_basal.set_ylim(bottom=0)
+        plot_bar_scatter(ax_g_basal, df_basal_props, 'Genotype', 'N_terminal_branches', 'Genotype',
+                         order=['WT', 'I80T/+'], bar_width=0.55, ymin=0, ymax=39)
+        _style_morph_bar(ax_g_basal, 39, [0, 10, 20, 30],
+                         ylabel='Number of Terminal Branches', title='Basal', label_letter='G')
+        annotate_from_stats(ax_g_basal, df_stats, 'Fig 3G (Left)', 'Basal Terminal Branches', 0, 1, 29.5)
         
         # G2: Apical Terminal Branches
         ax_g_apical = fig.add_subplot(gs_G[1])
-        max_h = plot_bar_scatter(ax_g_apical, df_apical_props, 'Genotype', 'N_terminal_branches', 'Genotype', order=['WT', 'I80T/+'])
-        annotate_from_stats(ax_g_apical, df_stats, 'Fig 3G (Right)', 'Apical Terminal Branches', 0, 1, max_h)
-        ax_g_apical.set_ylabel('')
-        ax_g_apical.set_title('Apical', fontsize=8)
-        ax_g_apical.set_xlabel('')
-        ax_g_apical.set_ylim(bottom=0)
+        plot_bar_scatter(ax_g_apical, df_apical_props, 'Genotype', 'N_terminal_branches', 'Genotype',
+                         order=['WT', 'I80T/+'], bar_width=0.55, ymin=0, ymax=74)
+        _style_morph_bar(ax_g_apical, 74, [0, 20, 40, 60], ylabel='', title='Apical')
+        annotate_from_stats(ax_g_apical, df_stats, 'Fig 3G (Right)', 'Apical Terminal Branches', 0, 1, 71)
     else:
         # Add placeholders if dendrite properties data is not available
         # These placeholders need to be created on actual axes, not just variables
@@ -967,7 +944,7 @@ def plot_figure_3_morphology():
         ax_g_placeholder.set_yticks([])
         ax_g_placeholder.set_title('Terminal Branches', fontsize=8)
     
-    save_current_fig('Figure_3_Morphology')
+    save_current_fig('Figure_4_Morphology')
 
 # ==================================================================================================
 # FIGURE 4-6: E:I BALANCE
@@ -1030,7 +1007,7 @@ def plot_figure_4_Unitary_E_I_Breakdown():
     add_subplot_label(ax_wt_perf, "A", fontsize=10, fontweight='bold')
 
     #Add a row label for WT
-    ax_wt_perf.text(-0.2, 1, 'WT', rotation='vertical', va='center', ha='center', fontsize=12, fontweight='bold')
+    ax_wt_perf.text(-0.14, 0.5, 'WT', transform=ax_wt_perf.transAxes, rotation='vertical', va='center', ha='center', fontsize=11, fontweight='bold')
 
     # Use WT as the example for methodology
     plot_unitary_breakdown(ax_wt_perf, df_traces, 'WT', 'ECIII Input', annotate=True)
@@ -1051,7 +1028,7 @@ def plot_figure_4_Unitary_E_I_Breakdown():
     ax_mut_perf = fig.add_subplot(gs[1, 0]) # Wider subplot for the trace + labels
     add_subplot_label(ax_mut_perf, "B", fontsize=10, fontweight='bold')
     #Add a row label for I80T/+
-    ax_mut_perf.text(-0.2, 1, 'I80T/+', rotation='vertical', va='center', ha='center', fontsize=12, fontweight='bold')
+    ax_mut_perf.text(-0.14, 0.5, 'I80T/+', transform=ax_mut_perf.transAxes, rotation='vertical', va='center', ha='center', fontsize=11, fontweight='bold')
     # Use WT as the example for methodology
     plot_unitary_breakdown(ax_mut_perf, df_traces, 'I80T/+', 'ECIII Input', annotate=False)
 
@@ -1095,7 +1072,7 @@ def plot_figure_4_Unitary_E_I_Breakdown():
         plot_bar_scatter(ax, sub, 'Genotype', 'Gabazine_Amplitude', 'Genotype',
                          order=['WT', 'I80T/+'], unique_col='Cell_ID')
         if col == 0:
-            add_subplot_label(ax, 'C', fontsize=10, fontweight='bold')
+            add_subplot_label(ax, 'C', x=-0.18, y=1.14, fontsize=10, fontweight='bold')
             ax.set_ylabel('EPSP Amplitude (mV)\n(No Inhibition)', fontsize=8)
         else:
             ax.set_ylabel('')
@@ -1122,7 +1099,7 @@ def plot_figure_4_Unitary_E_I_Breakdown():
         plot_bar_scatter(ax, sub, 'Genotype', 'Estimated_Inhibition_Amplitude', 'Genotype',
                          order=['WT', 'I80T/+'], unique_col='Cell_ID')
         if col == 0:
-            add_subplot_label(ax, 'D', fontsize=10, fontweight='bold')
+            add_subplot_label(ax, 'D', x=-0.18, y=1.14, fontsize=10, fontweight='bold')
             ax.set_ylabel('Estimated Inhibition\nAmplitude (mV)', fontsize=8)
         else:
             ax.set_ylabel('')
@@ -1151,7 +1128,7 @@ def plot_figure_4_Unitary_E_I_Breakdown():
         plot_bar_scatter(ax, sub, 'Genotype', 'GABAB_Area', 'Genotype',
                          order=['WT', 'I80T/+'], unique_col='Cell_ID')
         if col == 0:
-            add_subplot_label(ax, 'E', fontsize=10, fontweight='bold')
+            add_subplot_label(ax, 'E', x=-0.18, y=1.14, fontsize=10, fontweight='bold')
             ax.set_ylabel('Slow IPSP Area\n(mV·s)', fontsize=8)
         else:
             ax.set_ylabel('')
@@ -1173,7 +1150,7 @@ def plot_figure_4_Unitary_E_I_Breakdown():
     # -----------------------------------------------------------------------
     # Load stats and annotate significance brackets (drawn after ylims are set)
     # -----------------------------------------------------------------------
-    stats_path = 'paper_data/E_I_data/Stats_Results_Figure_4.csv'
+    stats_path = 'paper_data/E_I_data/LME_Stats_Figure_4.csv'
     df_stats4 = pd.read_csv(stats_path) if os.path.exists(stats_path) else None
 
     def annotate_fig4(ax, df_s, metric, pathway_key):
@@ -1192,19 +1169,19 @@ def plot_figure_4_Unitary_E_I_Breakdown():
         annotate_fig4(ax4, df_stats4, 'Estimated_Inhibition_Amplitude', pk)
         annotate_fig4(ax5, df_stats4, 'GABAB_Area', pk)
 
-    output_path = 'paper_figures/Figure_4_Unitary_E_I_Breakdown.png'
+    output_path = 'paper_figures/Figure_5_Unitary_E_I_Breakdown.png'
     for ext in ['.png', '.pdf', '.svg']:
         fig.savefig(output_path.replace('.png', ext), dpi=300, bbox_inches='tight')
-    print(f"✓ Saved Figure 4 to: {output_path}")
+    print(f"✓ Saved Figure 5 to: {output_path}")
     plt.close()
 
 
 
 # ==================================================================================================
-# FIGURE 4: E:I BALANCE
+# FIGURE 6: E:I BALANCE
 # ==============================================================================
 
-def plot_figure_5_EI_frequency_dependence(output_path='paper_figures/Figure_5_EI_frequency_dependence.png'):
+def plot_figure_5_EI_frequency_dependence(output_path='paper_figures/Figure_6_EI_frequency_dependence.png'):
     """
     Figure 5: E:I balance across frequencies (ISIs)
     
@@ -1341,9 +1318,10 @@ def plot_figure_5_EI_frequency_dependence(output_path='paper_figures/Figure_5_EI
         if col > 0:
             ax.set_ylabel('')
 
-    # Enforce shared Y-axis: 0 to 25 mV for all panels
+    # Enforce shared Y-axis with headroom so LME brackets (# / *) are never clipped
     for ax in axs_exc:
-        ax.set_ylim(0, 25)
+        ax.set_ylim(0, 29)
+        ax.set_yticks([0, 5, 10, 15, 20, 25])
 
     # ==========================================================================
     # ROW 4 (D): Inh (GABAA) Amplitudes (absolute value)
@@ -1370,8 +1348,8 @@ def plot_figure_5_EI_frequency_dependence(output_path='paper_figures/Figure_5_EI
         ylims_inh_a.append(ylim)
         if col > 0: ax.set_ylabel('')
         
-    # Sync Y-axis for ALL pathways in Row 4 (Panel D)
-    max_y = max([yl[1] for yl in ylims_inh_a if yl is not None])
+    # Sync Y-axis for ALL pathways in Row 4 (Panel D) with headroom for LME brackets
+    max_y = max(ax.get_ylim()[1] for ax in axs_inh_a)
     for ax in axs_inh_a:
         ax.set_ylim(0, max_y)
 
@@ -1409,7 +1387,7 @@ def plot_figure_5_EI_frequency_dependence(output_path='paper_figures/Figure_5_EI
     for ext in ['.png', '.pdf', '.svg']:
         fig.savefig(output_path.replace('.png', ext), dpi=300, bbox_inches='tight')
     
-    print(f"✓ Figure 5 saved to: {output_path}")
+    print(f"✓ Figure 6 saved to: {output_path}")
     plt.close()
 
 
@@ -1493,7 +1471,7 @@ def plot_figure_6_Supralinear_E_I():
         ax.set_ylim(min_y, max_y)
         apply_clean_yticks(ax)
 
-    save_current_fig('Figure_6_Supralinear_E_I')
+    save_current_fig('Figure_7_Supralinear_E_I')
 
 # ==============================================================================
 # FIGURE 7: DENDRITIC EXCITABILITY
@@ -1556,7 +1534,7 @@ def plot_figure_7_dendritic():
     plot_theta_averaged_traces(fig, gs, processed_stats, cols, acq_freq, panel_b_start, panel_b_end, start_row=2, label="B")
     
     # Panel C: Plateau Area Bar Plots (Row 4) - MOVED FROM E TO C
-    stats_path = os.path.join('paper_data', 'Plateau_data', 'Stats_Results_Figure_7.csv')
+    stats_path = os.path.join('paper_data', 'Plateau_data', 'LME_Stats_Figure_7.csv')
     df_stats = pd.read_csv(stats_path) if os.path.exists(stats_path) else None
     
     if plateau_df is not None and not plateau_df.empty:
@@ -1572,8 +1550,8 @@ def plot_figure_7_dendritic():
         _ax_c1.set_yticks([0, 5, 10, 15, 20])
 
         _ax_c2 = fig.axes[-1]
-        _ax_c2.set_ylim(-2, 34)
-        _ax_c2.set_yticks([0, 6, 12, 18, 24, 30])
+        _ax_c2.set_ylim(-2, 40)
+        _ax_c2.set_yticks([0, 10, 20, 30])
     else:
         ax_c_bar = fig.add_subplot(gs[4, :])
         add_subplot_label(ax_c_bar, "C")
@@ -1592,14 +1570,14 @@ def plot_figure_7_dendritic():
         ax_d_trace.axis('off')
 
     # Panel E: Supralinear Total AUC (Row 6) - MOVED FROM D TO E
-    supralin_stats_path = os.path.join('paper_data', 'Plateau_data', 'Stats_Results_Figure_7.csv')
+    supralin_stats_path = os.path.join('paper_data', 'Plateau_data', 'LME_Stats_Figure_7.csv')
     if df_auc_total is not None and not df_auc_total.empty:
         df_stats_full = pd.read_csv(supralin_stats_path) if os.path.exists(supralin_stats_path) else None
         plot_supralinear_auc_bars_fig7(fig, gs, df_auc_total, df_stats_full, start_row=6, label="E")
-        # Clamp all three AUC panels: ymin=-20, ymax=45, with 5 ticks
+        # Clamp all three AUC panels with headroom so significance brackets are cleanly visible
         for col in range(3):
             _ax = fig.axes[-(3 - col)]   # last 3 axes added by the function
-            _ax.set_ylim(-20, 45)
+            _ax.set_ylim(-20, 52)
             _ax.set_yticks([-20, 0, 20, 40])
             #apply_clean_yticks(_ax, n=5)
     else:
@@ -1608,7 +1586,7 @@ def plot_figure_7_dendritic():
         ax_e_auc.text(0.5, 0.5, "AUC data not found", ha='center', va='center')
         ax_e_auc.axis('off')
 
-    save_current_fig('Figure_7_Dendritic')
+    save_current_fig('Figure_8_Dendritic')
 
 # ==================================================================================================
 # FIGURE 8: GIRK Channel Analysis (ML297 / ETX Effects)
@@ -1635,7 +1613,7 @@ def plot_figure_8_GIRK():
     plateau_delta_path = 'paper_data/Plateau_data/Plateau_Delta_GIRK.csv'
     plateau_traces_path = 'paper_data/Plateau_data/All_Plateau_Traces.pkl'
     
-    stats_path = 'paper_data/Plateau_data/Stats_Results_Figure_8.csv'
+    stats_path = 'paper_data/Plateau_data/LME_Stats_Figure_8.csv'
     df_stats = pd.read_csv(stats_path) if os.path.exists(stats_path) else None
 
     # Figure Setup — 4 rows
@@ -1701,7 +1679,7 @@ def plot_figure_8_GIRK():
         ax3_i = fig.add_subplot(gs_row3[2])
         plot_plateau_girk_delta(ax3_i, plateau_delta_path, 'ML297', 'I', df_stats)
         _bot, _ = ax3_i.get_ylim()
-        ax3_i.set_ylim(_bot, 5)   # cap ymax at +5
+        ax3_i.set_ylim(_bot, 7)   # headroom for ** bracket above data
         apply_clean_yticks(ax3_i, n=6)
 
     # ------------------------------------------------------------------
@@ -1723,7 +1701,7 @@ def plot_figure_8_GIRK():
         plot_plateau_girk_delta(ax4_l, plateau_delta_path, 'ETX', 'L', df_stats)
         apply_clean_yticks(ax4_l, n=6)  # tighter spacing for small delta range
 
-    save_current_fig('Figure_8_GIRK_Restructured')
+    save_current_fig('Figure_9_GIRK_Restructured')
 
 
 def plot_supplemental_figure_1():
@@ -1781,7 +1759,7 @@ def plot_supplemental_figure_1():
         ax.set_ylim(0.4, 1.0)
         ax.set_yticks([0.4, 0.6, 0.8, 1.0])
 
-    save_current_fig('Supplemental_Figure_1_EI_Imbalance')
+    save_current_fig('Supplemental_Figure_4_EI_Imbalance')
 
 def plot_supplemental_figure_2():
     """
@@ -1858,7 +1836,7 @@ def plot_supplemental_figure_2():
                       color='#D64545')
     add_subplot_label(axes[2], 'C', x=-0.1, y=1.05)
 
-    save_current_fig('Supplemental_Figure_2_Births_By_Genotype')
+    save_current_fig('Supplemental_Figure_1_Births_By_Genotype')
 
 def plot_supplemental_figure_3():
     """
@@ -1870,7 +1848,7 @@ def plot_supplemental_figure_3():
     protein_df = pd.read_csv('paper_data/GNB1_Protein_Levels_Hippocampus.csv')
     
     # Load Stats
-    stats_path = 'paper_data/Stats_Results_Supplemental_Figure_3.csv'
+    stats_path = 'paper_data/LME_Stats_Supplemental_Figure_3.csv'
     df_stats = None
     if os.path.exists(stats_path):
         df_stats = pd.read_csv(stats_path)
@@ -1924,7 +1902,7 @@ def plot_supplemental_figure_3():
     else:
         ax_rel.text(0.5, 0.5, 'Summary Data Not Found', ha='center', va='center')
 
-    save_current_fig('Supplemental_Figure_3_Protein_Levels')
+    save_current_fig('Supplemental_Figure_2_Protein_Levels')
     
 
 if __name__ == "__main__":

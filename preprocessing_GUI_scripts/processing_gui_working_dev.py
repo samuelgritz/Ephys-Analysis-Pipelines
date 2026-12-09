@@ -381,7 +381,12 @@ def interp_spikes_old(AP_peak_window_start, AP_peak_window_end, spike_width, acq
 
 #new version
 def interp_spikes(AP_peak_window_start, AP_peak_window_end, spike_width, acquisition_frequency, voltage_trace, time):
-    """Interpolates over spikes in a voltage trace using a new method.
+    """Interpolates over spikes in a voltage trace using iterative detection.
+
+    Uses NaN-and-global-interp approach: marks spike regions as NaN, then
+    interpolates using ALL remaining non-NaN data points as anchors. This
+    preserves the surrounding trace shape (including AHP dips) rather than
+    bridging over valleys with straight lines.
 
     Parameters
     ----------
@@ -403,83 +408,114 @@ def interp_spikes(AP_peak_window_start, AP_peak_window_end, spike_width, acquisi
     np.array
         The voltage trace with spikes interpolated.
     """
-    spike_onsets = []
-    interp_ends = []
-
     working_trace = voltage_trace.copy()
-    AP_peaks = find_peaks(working_trace, height=-50, width=(10,1000), distance=50, prominence=20)[0]  
-    
-    print(f"Detected {len(AP_peaks)} peaks")
+    dt_ms = 1000.0 / acquisition_frequency  # ms per sample
 
-    time = np.arange(0, len(voltage_trace) * 0.05, 0.05)
+    # Convert ms parameters to sample counts
+    pre_samples = int(AP_peak_window_start / dt_ms)
+    post_samples = int(AP_peak_window_end / dt_ms)
+    width_samples = int(spike_width / dt_ms)
 
-    for i, peak_idx in enumerate(AP_peaks):
-        window_start = peak_idx - int(AP_peak_window_start * acquisition_frequency / 1000)
-        window_end = peak_idx + int(AP_peak_window_end * acquisition_frequency / 1000)
-        if window_start < 0 or window_end >= len(voltage_trace):
-            continue
-        
-        # Get the local trace around the spike
-        AP_trace = voltage_trace[window_start:window_end]
+    time = np.arange(len(working_trace)) * dt_ms
 
-        # First derivative to detect onset
-        derivative = np.diff(AP_trace, n=1)
-        derivative_filtered = savgol_filter(derivative, 15, 3, mode='mirror')
-        peaks, _ = find_peaks(derivative_filtered, height=0.2, prominence=0.1, distance=80, width=(5, 1000))
+    # NaN mask accumulates all spike regions across passes
+    nan_mask = np.zeros(len(working_trace), dtype=bool)
+    # Temp trace for detection — NaN'd regions replaced with local baseline for re-detection
+    detect_trace = working_trace.copy()
 
-        if peaks.size > 0:
-            threshold_idx_in_AP_trace = peaks[0]
-            AP_threshold_idx = window_start + threshold_idx_in_AP_trace
-            spike_onsets.append(AP_threshold_idx)
-        else:
-            AP_threshold_idx = peak_idx - int(1 * acquisition_frequency / 1000)  # Fallback threshold
-            spike_onsets.append(AP_threshold_idx)
+    max_iterations = 10
+    total_removed = 0
 
-    # Find the endpoint for each spike (where it returns to baseline or minimum)
-    for i, idx in enumerate(spike_onsets):
-        start = idx
-        baseline = np.mean(voltage_trace[max(0, idx - int(50 * acquisition_frequency / 1000)):idx])
-        max_end = min(idx + int(AP_peak_window_end * acquisition_frequency / 1000), len(voltage_trace) - 1)
-        
-        # First search for return to baseline
-        end = max_end
-        for j in range(start, max_end):
-            if voltage_trace[j] <= baseline:
-                end = j
-                break
-        
-        # If it doesn’t return to baseline, take the minimum point after peak
-        if end == max_end:
-            min_idx = np.argmin(voltage_trace[start:max_end]) + start
-            end = min_idx
-        
-        interp_ends.append(end)
+    for iteration in range(max_iterations):
+        # ---- Step 1: Detect peaks on the detection trace ----
+        AP_peaks, properties = find_peaks(
+            detect_trace,
+            prominence=2,                                         # >2mV above local surroundings
+            distance=max(int(0.5 / dt_ms), 1),                    # Min 0.5ms between peaks
+            width=(max(int(0.1 / dt_ms), 1), int(10.0 / dt_ms)),  # 0.1ms to 10ms wide
+        )
 
-    for i, idx in enumerate(spike_onsets):
-        end_index = interp_ends[i]
-        if end_index > idx:
-            # Flatten the peak by setting the entire region from the onset to the peak to baseline value
-            baseline = np.mean(voltage_trace[max(0, idx - int(50 * acquisition_frequency / 1000)):idx])
-            voltage_trace[idx:end_index] = baseline
-        else:
-            print(f"Invalid clipping range: idx={idx}, end_index={end_index}")
+        if len(AP_peaks) == 0:
+            break
 
-    # Step back further and interpolate across a longer range
-    for i, idx in enumerate(spike_onsets):
-        end_index = interp_ends[i]
-        if end_index > idx:
-            # Increase the range for interpolation by stepping back further
-            extended_start = max(0, idx - int(4 * acquisition_frequency / 1000))  # Step back before the onset
-            extended_end = min(len(voltage_trace) - 1, end_index + int(4 * acquisition_frequency / 1000))  # Step forward after the end
-            
-            # Interpolate across the extended range
-            voltage_trace[extended_start:extended_end] = np.interp(
-                time[extended_start:extended_end], 
-                [time[extended_start-1], time[extended_end+1]], 
-                [voltage_trace[extended_start-1], voltage_trace[extended_end+1]]
+        # Filter: three-tier derivative threshold based on prominence
+        genuine_spikes = []
+        for i, peak_idx in enumerate(AP_peaks):
+            look_back = max(int(1.0 / dt_ms), 2)
+            start = max(0, peak_idx - look_back)
+            if start >= peak_idx:
+                continue
+            local_deriv = np.max(np.diff(detect_trace[start:peak_idx + 1]))
+            peak_prom = properties['prominences'][i]
+
+            if peak_prom >= 5 and local_deriv > 0.03:
+                genuine_spikes.append(peak_idx)
+            elif peak_prom >= 3 and local_deriv > 0.05:
+                genuine_spikes.append(peak_idx)
+            elif peak_prom >= 2 and local_deriv > 0.15:
+                genuine_spikes.append(peak_idx)
+
+        if len(genuine_spikes) == 0:
+            break
+
+        # ---- Step 2: For each spike, find onset and end, mark in nan_mask ----
+        for peak_idx in genuine_spikes:
+            # Local baseline: mean of 3ms window before the spike (using non-NaN data)
+            bl_end = max(0, peak_idx - width_samples)
+            bl_start = max(0, bl_end - int(3.0 / dt_ms))
+            if bl_start >= bl_end:
+                bl_start = max(0, bl_end - 5)
+            bl_region = detect_trace[bl_start:bl_end]
+            valid_bl = bl_region[~np.isnan(bl_region)] if bl_end > bl_start else np.array([])
+            baseline = np.mean(valid_bl) if len(valid_bl) > 0 else detect_trace[max(0, peak_idx - 5)]
+
+            # Find onset: walk backward from peak until trace is near baseline
+            onset = peak_idx
+            threshold = baseline + 2.0
+            for j in range(peak_idx, max(0, peak_idx - pre_samples), -1):
+                if detect_trace[j] <= threshold:
+                    onset = j
+                    break
+
+            # Find end: walk forward from peak until trace returns to baseline
+            search_end = min(peak_idx + post_samples, len(detect_trace))
+            end = peak_idx
+            for j in range(peak_idx, search_end):
+                if detect_trace[j] <= baseline + 1.0:
+                    end = j
+                    break
+            else:
+                end = search_end - 1
+
+            # Mark spike region in NaN mask
+            s = max(0, onset)
+            e = min(len(working_trace), end + 1)
+            nan_mask[s:e] = True
+
+        total_removed += len(genuine_spikes)
+        print(f"  Iteration {iteration + 1}: removed {len(genuine_spikes)} spikes")
+
+        # ---- Step 3: Replace NaN'd regions with local baseline for next detection pass ----
+        # This prevents re-detecting the same spikes but also prevents interpolation artifacts
+        detect_trace = working_trace.copy()
+        detect_trace[nan_mask] = np.nan
+        # Fill NaN'd regions with local mean (not interp) for detection stability
+        valid = ~nan_mask
+        if np.any(valid):
+            detect_trace[nan_mask] = np.interp(
+                time[nan_mask], time[valid], detect_trace[valid]
             )
 
-    return voltage_trace
+    # ---- Final: Single global interpolation using original trace with all spike regions NaN'd ----
+    result = working_trace.copy()
+    result[nan_mask] = np.nan
+    valid = ~nan_mask
+    if np.any(nan_mask) and np.any(valid):
+        result[nan_mask] = np.interp(time[nan_mask], time[valid], result[valid])
+
+    print(f"Detected and interpolated {total_removed} total spikes across {iteration + 1} passes")
+
+    return result
 
 def calculate_input_resistance(voltage_trace, current_pulse_amp, acquisition_frequency, start_time, end_time):
         """Calculates the input resistance of a cell.
@@ -1321,7 +1357,9 @@ class GUI(object):
         #if the data_df does not have the 'analysis_dict' column, then add it
         if 'analysis_dict' not in self.data_df.columns:
             self.data_df['analysis_dict'] = [{} for _ in range(len(self.data_df))]
+        if 'intermediate_traces' not in self.data_df.columns:
             self.data_df['intermediate_traces'] = [{} for _ in range(len(self.data_df))]
+        if 'current_trace_key' not in self.data_df.columns:
             self.data_df['current_trace_key'] = ['raw' for _ in range(len(self.data_df))]
         
         #create experiment_type lists for conditionals
@@ -1500,6 +1538,19 @@ class GUI(object):
 
         self.uncheck_processing_checks_buttons = ttk.Button(self.load_navigate_frame, text='Uncheck Processing Checks', command=self.uncheck_processing_steps) 
         self.uncheck_processing_checks_buttons.grid(row=3, column=2, sticky='nsew')
+
+        # Clamp mode display: 'Auto' uses the clamp mode saved at export (or infers it from the stim type).
+        # Override manually for pickles that were exported before clamp mode was recorded.
+        self.clamp_mode_label = ttk.Label(self.load_navigate_frame, text="Clamp Mode Display")
+        self.clamp_mode_label.grid(row=5, column=0, sticky='nsew')
+        self.clamp_mode_var = tk.StringVar(self.load_navigate_frame, value='Auto')
+        self.clamp_mode_dropdown = ttk.Combobox(self.load_navigate_frame, textvariable=self.clamp_mode_var, values=['Auto', 'Current clamp', 'Voltage clamp'], state='readonly', width=15)
+        self.clamp_mode_dropdown.grid(row=5, column=1, sticky='nsew')
+        self.clamp_mode_dropdown.bind('<<ComboboxSelected>>', lambda event: self.update_plot())
+
+        self.show_vc_voltage_var = tk.BooleanVar(self.load_navigate_frame, value=False)
+        self.show_vc_voltage_check = ttk.Checkbutton(self.load_navigate_frame, text='Overlay voltage (VC)', variable=self.show_vc_voltage_var, command=self.update_plot)
+        self.show_vc_voltage_check.grid(row=5, column=2, sticky='nsew')
 
     def widgets_export_frame(self):
         self.save_data_button = ttk.Button(self.export_frame, text='Save Data', command=self.save_data)
@@ -1914,6 +1965,20 @@ class GUI(object):
         # Add to the label legend list
         self.plot_labels_legend_list.append(self.raw_data_label_entry)
 
+        # Add the raw data color selector: type any matplotlib color (e.g. 'red', '#ff0000') or use Pick...
+        # Tip: uncheck 'Clear Current Plot' to overlay sweeps, and change the color between sweeps.
+        self.raw_color_label = ttk.Label(raw_data_frame, text='Color')
+        self.raw_color_label.grid(row=3, column=0, sticky='nsew')
+
+        self.raw_color_var = tk.StringVar(value=self.DEFAULT_RAW_COLOR)
+        self.raw_color_dropdown = ttk.Combobox(raw_data_frame, textvariable=self.raw_color_var, values=self.RAW_COLOR_CHOICES, width=18)
+        self.raw_color_dropdown.grid(row=3, column=1, sticky='nsew')
+        self.raw_color_dropdown.bind('<<ComboboxSelected>>', lambda event: self.update_plot())
+        self.raw_color_dropdown.bind('<Return>', lambda event: self.update_plot())
+
+        self.raw_color_pick_button = ttk.Button(raw_data_frame, text='Pick...', command=self.pick_raw_color)
+        self.raw_color_pick_button.grid(row=3, column=2, sticky='nsew')
+
         # Create a frame for dynamically added elements
         self.dynamic_elements_frame = ttk.Frame(self.plot_metadata_frame)
         self.dynamic_elements_frame.grid(row=3, column=0, sticky='nsew')
@@ -2135,6 +2200,9 @@ class GUI(object):
                 stim_start = self.defaults['analysis'][current_experiment]['step_start']
                 stim_end = self.defaults['analysis'][current_experiment]['step_duration'] + stim_start
                 current_stim_array = self.data_df['stim_command'][sweep]
+                # No stim command stored for this sweep (e.g. exported as None): not an error
+                if current_stim_array is None or np.size(current_stim_array) == 0:
+                    return np.nan, np.nan, np.nan
                 stim_start_index = int(stim_start * self.data_df['acquisition_frequency'][sweep] / 1000)
                 stim_end_index = int(stim_end * self.data_df['acquisition_frequency'][sweep] / 1000)
                 current_stim_value = np.mean(current_stim_array[stim_start_index:stim_end_index])
@@ -2225,6 +2293,114 @@ class GUI(object):
             else:
                 self.ax.plot(time, traces, color='k', linewidth=1)
 
+    # ------------------------------------------------------------------
+    # Clamp mode handling: current clamp (CC) shows voltage, voltage clamp (VC) shows current
+    # ------------------------------------------------------------------
+    # Stim types (lowercase substrings) that are recorded in voltage clamp
+    VC_STIM_TYPE_KEYWORDS = ('voltage_step', 'voltage_ramp', 'voltage_clamp', 'vclamp')
+    # In VC, channel B (stim_record / 'Imem') holds the membrane current, recorded in nA.
+    # Change the scale/unit here to display in pA instead (scale=1000, unit='pA').
+    VC_CURRENT_SCALE = 1.0
+    VC_CURRENT_UNIT = 'nA'
+
+    def get_clamp_mode(self, index):
+        '''Return 'CC' or 'VC' for the given sweep index.
+
+        Priority: manual override dropdown > 'clamp_mode' column saved at export > stim type name.
+        '''
+        override = self.clamp_mode_var.get() if hasattr(self, 'clamp_mode_var') else 'Auto'
+        if override == 'Current clamp':
+            return 'CC'
+        if override == 'Voltage clamp':
+            return 'VC'
+
+        try:
+            if 'clamp_mode' in self.data_df.columns:
+                saved_mode = self.data_df['clamp_mode'].at[index]
+                if saved_mode in ('CC', 'VC'):
+                    return saved_mode
+        except Exception:
+            pass
+
+        stim_type = str(self.data_df['stim_type'].at[index]).lower()
+        if stim_type.startswith('vc_') or stim_type.endswith('_vc') or any(key in stim_type for key in self.VC_STIM_TYPE_KEYWORDS):
+            return 'VC'
+        return 'CC'
+
+    def get_primary_trace(self, index, voltage_trace, clamp_mode):
+        '''Pick the trace to display for the sweep.
+
+        Returns (trace, y_label, info_text, showing_current).
+        In CC this is the recorded voltage. In VC the recorded voltage is the command, so the
+        membrane current (stim_record) is returned instead.
+        '''
+        if clamp_mode != 'VC':
+            return voltage_trace, 'Voltage (mV)', '', False
+
+        current = None
+        try:
+            if 'stim_record' in self.data_df.columns:
+                record = self.data_df['stim_record'].at[index]
+                if record is not None:
+                    record_array = np.asarray(record, dtype=float)
+                    if record_array.ndim == 2 and record_array.shape[0] > index:
+                        record_array = record_array[index]
+                    if record_array.ndim == 1 and record_array.size > 0:
+                        current = record_array * self.VC_CURRENT_SCALE
+        except Exception as e:
+            print(f"Could not read recorded current for sweep {index}: {e}")
+            current = None
+
+        if current is None:
+            info = ("Voltage clamp: no recorded current stored for this sweep (stim_record is empty), "
+                    "showing voltage. Re-export with the updated Batch_Export_Data script.")
+            return voltage_trace, 'Voltage (mV)', info, False
+
+        voltage = np.asarray(voltage_trace, dtype=float)
+        info = (f"Voltage clamp: showing membrane current ({self.VC_CURRENT_UNIT}); "
+                f"voltage range {np.nanmin(voltage):.0f} to {np.nanmax(voltage):.0f} mV")
+        return current, f'Current ({self.VC_CURRENT_UNIT})', info, True
+
+    def update_voltage_overlay(self, show, time, voltage):
+        '''Draw (or remove) the voltage trace on a secondary y-axis while viewing VC currents.'''
+        # Recreate the twin axis each time: clearing a twinx axis resets its tick/patch settings
+        twin_axis = getattr(self, 'ax_voltage', None)
+        if twin_axis is not None:
+            try:
+                twin_axis.remove()
+            except Exception:
+                pass
+            self.ax_voltage = None
+
+        if show:
+            self.ax_voltage = self.ax.twinx()
+            self.ax_voltage.plot(time, voltage, color='tab:orange', linewidth=1, alpha=0.7)
+            self.ax_voltage.set_ylabel('Voltage (mV)', color='tab:orange')
+            self.ax_voltage.tick_params(axis='y', colors='tab:orange')
+
+    # Colors offered for the raw data trace (any matplotlib color string can also be typed in)
+    DEFAULT_RAW_COLOR = 'grey'
+    RAW_COLOR_CHOICES = ('grey', 'red', 'black', 'blue', 'green', 'orange', 'purple', 'magenta', 'cyan', 'brown')
+
+    def get_raw_plot_color(self):
+        '''Return the selected raw data color, falling back to the default if it is not a valid color.'''
+        from matplotlib.colors import is_color_like
+        color_var = getattr(self, 'raw_color_var', None)
+        color = color_var.get().strip() if color_var is not None else ''
+        if color and is_color_like(color):
+            return color
+        if color:
+            print(f"'{color}' is not a valid color, using {self.DEFAULT_RAW_COLOR}")
+        return self.DEFAULT_RAW_COLOR
+
+    def pick_raw_color(self):
+        '''Open a color chooser for the raw data trace and replot with the chosen color.'''
+        from tkinter import colorchooser
+        _, hex_color = colorchooser.askcolor(color=self.get_raw_plot_color(), title='Raw data color')
+        if hex_color:
+            self.raw_color_var.set(hex_color)
+            self.update_plot()
+
     def update_plot(self):
         '''Update the plot based on the selected index.'''
 
@@ -2258,26 +2434,36 @@ class GUI(object):
         dt = self.data_df['dt'][index]
         self.time = np.arange(0, len(data) * dt, dt)
 
+        # Current clamp displays the recorded voltage; voltage clamp displays the recorded current
+        clamp_mode = self.get_clamp_mode(index)
+        plot_data, y_label, clamp_info, showing_current = self.get_primary_trace(index, data, clamp_mode)
+        n_points = min(len(self.time), len(plot_data))
+        plot_time = self.time[:n_points]
+        plot_data = plot_data[:n_points]
+
         # Make sure remove label is not empty and if check button is checked, plot with the label
         if self.raw_data_plot_toggle.get():
+            raw_color = self.get_raw_plot_color()
             if self.raw_label_toggle.get():
-                self.ax.plot(self.time, data, color='grey', linewidth=1, label=raw_label, alpha=0.8)
+                self.ax.plot(plot_time, plot_data, color=raw_color, linewidth=1, label=raw_label, alpha=0.8)
                 # Add the legend with this label
                 self.ax.legend()
             else:
-                self.ax.plot(self.time, data, color='grey', linewidth=1, alpha=0.8)
+                self.ax.plot(plot_time, plot_data, color=raw_color, linewidth=1, alpha=0.8)
 
         '''Plotting AP analysis'''
-        self.get_plot_information(index)
-
-        stim_start, stim_end, stim_value = self.get_plot_information(index)
-
-        if not np.isnan(stim_start) and not np.isnan(stim_end) and not np.isnan(stim_value):
-            self.stim_label.config(text=f"IV Stim Start: {stim_start} ms, IV Stim End: {stim_end} ms, IV Stim Value: {stim_value} pA")
+        if clamp_mode == 'VC':
+            self.stim_label.config(text=clamp_info)
         else:
-            self.stim_label.config(text="Stim information not available")
+            stim_start, stim_end, stim_value = self.get_plot_information(index)
 
-        if 'AP' in self.data_df['analysis_dict'].at[index]:
+            if not np.isnan(stim_start) and not np.isnan(stim_end) and not np.isnan(stim_value):
+                self.stim_label.config(text=f"IV Stim Start: {stim_start} ms, IV Stim End: {stim_end} ms, IV Stim Value: {stim_value} pA")
+            else:
+                self.stim_label.config(text="Stim information not available")
+
+        # AP markers are positions on the voltage trace, so only draw them in current clamp
+        if not showing_current and 'AP' in self.data_df['analysis_dict'].at[index]:
             AP_peak_idx = self.data_df['analysis_dict'].at[index]['AP']['AP_peak_indices']
             AP_threshold_idx = self.data_df['analysis_dict'].at[index]['AP']['AP_threshold_indices']
             AHP_idx = self.data_df['analysis_dict'].at[index]['AP']['AHP_indices']
@@ -2325,7 +2511,8 @@ class GUI(object):
 
         # Iterate over all the traces that it finds in current_trace keys for intermediate traces
         #'intermediate_traces is a dictionary of dictionaries'
-        if 'intermediate_traces' in self.data_df:
+        # Intermediate traces are derived from the voltage sweep, so don't draw them on a current axis
+        if not showing_current and 'intermediate_traces' in self.data_df:
             trace_keys_list = list(self.data_df['intermediate_traces'][index].keys())
             for trace_key in trace_keys_list:
                 # Make sure it only does it once
@@ -2400,7 +2587,11 @@ class GUI(object):
 
         self.ax.set_title(title)
         self.ax.set_xlabel('Time (s)')
-        self.ax.set_ylabel('Voltage (mV)')
+        self.ax.set_ylabel(y_label)
+
+        # Optionally show the command/recorded voltage alongside the current in voltage clamp
+        show_voltage_overlay = showing_current and hasattr(self, 'show_vc_voltage_var') and self.show_vc_voltage_var.get()
+        self.update_voltage_overlay(show_voltage_overlay, plot_time, np.asarray(data, dtype=float)[:n_points])
         self.canvas.draw()
 
     def average_multiple_plots(self):

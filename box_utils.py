@@ -20,6 +20,22 @@ def get_box_root():
             return path
     return None
 
+def get_master_df_path():
+    """
+    Locate master_df.csv prioritizing the live Box Drive copy over any local copy.
+    Returns (path, source_description) or (None, None) if not found.
+    """
+    box_root = get_box_root()
+    if box_root:
+        box_master = os.path.join(box_root, 'Milstein-Shared', 'Sam', 'GNB1_Paper_Data', 'master_df.csv')
+        if os.path.exists(box_master):
+            return box_master, f"Box Drive ({box_master})"
+    if os.path.exists('master_df.csv'):
+        return 'master_df.csv', "current directory (local fallback)"
+    if os.path.exists('../master_df.csv'):
+        return '../master_df.csv', "parent directory (local fallback)"
+    return None, None
+
 def ensure_files_local(directory, extension=".pkl"):
     """
     Iterates through files to force macOS to download them (hydrate) 
