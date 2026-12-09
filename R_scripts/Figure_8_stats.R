@@ -165,15 +165,22 @@ if (file.exists(plat_path)) {
   }
 }
 
-# 2. Unitary GABAB Area Deltas & Pre/Post
-uni_path <- file.path(data_root, "Plateau_data", "GIRK_Unitary_GABAB_Deltas.csv")
+# 2. Unitary GABAB Area Deltas & Pre/Post (canonical valid Inclusion='Yes' dataset)
+#    Analyze absolute IPSP magnitude |Area| so Delta = |Post| - |Pre| < 0 means attenuation/occlusion
+#    (matches Figure 9E bar plot and Supplemental Figure 8B / 10 sign convention).
+uni_path <- file.path(data_root, "gabab_analysis", "GIRK_Unitary_GABAB_Deltas.csv")
 if (file.exists(uni_path)) {
-  df_uni <- read.csv(uni_path, stringsAsFactors = FALSE)
+  df_uni <- read.csv(uni_path, stringsAsFactors = FALSE) %>%
+    mutate(
+      Pre_Abs_GABAB_Area   = abs(as.numeric(Pre_GABAB_Area)),
+      Post_Abs_GABAB_Area  = abs(as.numeric(Post_GABAB_Area)),
+      Delta_Abs_GABAB_Area = Post_Abs_GABAB_Area - Pre_Abs_GABAB_Area
+    )
   for (drug in c("ML297", "ETX")) {
     for (pw in c("Perforant", "Schaffer")) {
       sub <- df_uni %>% filter(Drug == drug, Pathway == pw)
       if (nrow(sub) >= 4) {
-        run_paired_and_delta(sub, drug, pw, "Pre_GABAB_Area", "Post_GABAB_Area", "Delta_GABAB_Area",
+        run_paired_and_delta(sub, drug, pw, "Pre_Abs_GABAB_Area", "Post_Abs_GABAB_Area", "Delta_Abs_GABAB_Area",
                              paste(pw, "Unitary"))
       }
     }

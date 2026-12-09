@@ -3686,11 +3686,12 @@ def plot_metric_comparison(ax, df_amplitudes, pathway_name, column, ylabel, add_
         ][column].dropna()
         wt_means.append(wt_subset.mean() if len(wt_subset) > 0 else np.nan)
         wt_sems.append(wt_subset.sem() if len(wt_subset) > 0 else 0)
-        # N-count logic: unique Cell_ID count
+        # N-count logic: unique Cell_ID count with non-NaN values for the plotted metric
         wt_n = df_amplitudes[
             (df_amplitudes['Genotype'] == 'WT') &
             (df_amplitudes['Pathway'] == pathway_name) &
-            (df_amplitudes['ISI'] == isi)
+            (df_amplitudes['ISI'] == isi) &
+            (df_amplitudes[column].notna())
         ]['Cell_ID'].dropna().nunique()
         wt_ns.append(wt_n)
         
@@ -3705,7 +3706,8 @@ def plot_metric_comparison(ax, df_amplitudes, pathway_name, column, ylabel, add_
         gnb1_n = df_amplitudes[
             (df_amplitudes['Genotype'].isin(['GNB1', 'I80T/+'])) &
             (df_amplitudes['Pathway'] == pathway_name) &
-            (df_amplitudes['ISI'] == isi)
+            (df_amplitudes['ISI'] == isi) &
+            (df_amplitudes[column].notna())
         ]['Cell_ID'].dropna().nunique()
         gnb1_ns.append(gnb1_n)
     
@@ -5594,16 +5596,22 @@ def plot_unitary_gabab_traces_by_pathway(ax, traces_pkl_path, genotype, pathway,
         traces_dict = pickle.load(f)
 
     gab_traces, ml297_traces, etx_traces, tert_traces, cgp_traces = [], [], [], [], []
-    want_tert = (drugs is not None and 'Tertiapin-Q' in drugs)
-    want_cgp  = (drugs is not None and 'CGP' in drugs)
+    want_tert  = (drugs is not None and 'Tertiapin-Q' in drugs)
+    want_cgp   = (drugs is not None and 'CGP' in drugs)
+    want_ml297 = (drugs is not None and 'ML297' in drugs and 'ETX' not in drugs and 'Tertiapin-Q' not in drugs and 'CGP' not in drugs)
+    want_etx   = (drugs is not None and 'ETX' in drugs and 'ML297' not in drugs and 'Tertiapin-Q' not in drugs and 'CGP' not in drugs)
 
     for cid, info in traces_dict.items():
         if info['Genotype'] != genotype:
             continue
-        # If plotting Tertiapin-Q or CGP specifically, pair baseline Gabazine only from cells that received that drug
+        # Pair baseline Gabazine traces strictly to cells that received the requested drug
         if want_tert and not any('tertiapin' in c.lower() for c in info['Traces'].keys()):
             continue
         if want_cgp and not any('cgp' in c.lower() for c in info['Traces'].keys()):
+            continue
+        if want_ml297 and not any('ml297' in c.lower() or 'ml-297' in c.lower() for c in info['Traces'].keys()):
+            continue
+        if want_etx and not any('etx' in c.lower() for c in info['Traces'].keys()):
             continue
         for cond, paths in info['Traces'].items():
             if not isinstance(paths, dict): continue

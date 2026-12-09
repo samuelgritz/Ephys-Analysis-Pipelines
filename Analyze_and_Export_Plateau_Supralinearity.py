@@ -60,7 +60,9 @@ if __name__ == "__main__":
     # 'Both Pathways' analysis only requires this 'plateau' Inclusion gate.
     plateau_mask = master_df_raw['Inclusion'].astype(str).str.contains('plateau', case=False, na=False)
     master_df = master_df_raw[plateau_mask].copy()
-    print(f"  Plateau Inclusion Filter: {plateau_mask.sum()} / {len(master_df_raw)} cells retained.")
+    if 'Paper Version' in master_df.columns:
+        master_df = master_df[master_df['Paper Version'].astype(str).str.strip() == 'Original'].copy()
+    print(f"  Plateau Inclusion Filter (Original): {len(master_df)} / {len(master_df_raw)} cells retained.")
     
     # --- NO HARDCODED DATE FILTER ---
     # Date-based exclusion for individual pathways is handled in analysis_utils.py

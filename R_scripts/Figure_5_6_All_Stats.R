@@ -75,18 +75,16 @@ cat("  Rows:", nrow(E_I_experiment), "\n\n")
 # ISI columns present in the wide-format data
 ISI_cols <- c("ISI10", "ISI25", "ISI50", "ISI100", "ISI300")
 
-# Clean: remove rows with any missing ISI values (needed for complete RM design)
-E_I_experiment_clean <- E_I_experiment %>%
-  filter(complete.cases(!!!syms(ISI_cols)))
-
-# Pivot to long format for LME analysis:
-#   Each row = one Subject × ISI_Time observation
-E_I_experiment_long <- E_I_experiment_clean %>%
+# Pivot all available observations to long format for LME analysis (no complete-case
+# discard — matches Figure 7 supralinearity LME and plotted Figure 6 curves):
+#   Each row = one non-missing Subject × ISI_Time observation
+E_I_experiment_long <- E_I_experiment %>%
   pivot_longer(
     cols = all_of(ISI_cols),
     names_to = "ISI_Time",
     values_to = "EPSP_Amplitude"
   ) %>%
+  filter(!is.na(EPSP_Amplitude)) %>%
   mutate(
     Genotype = as.factor(Genotype),
     Drug = factor(Drug, levels = c(0, 1), labels = c("Control", "Gabazine")),
@@ -604,14 +602,14 @@ if (file.exists(file_name_inh)) {
   inh_data <- read.csv(file_name_inh)
   cat("✓ Loaded GABAA Inhibition data from:", file_name_inh, "\n")
   
-  # Pivot to long format (same structure as excitation data)
+  # Pivot all available observations to long format (no complete-case discard)
   inh_clean <- inh_data %>%
-    filter(complete.cases(!!!syms(ISI_cols))) %>%
     pivot_longer(
       cols = all_of(ISI_cols),
       names_to = "ISI_Time",
       values_to = "Inhibition_Amplitude"
     ) %>%
+    filter(!is.na(Inhibition_Amplitude)) %>%
     mutate(
       Genotype = as.factor(Genotype),
       Pathway = factor(Pathway, levels = c(1, 2, 3), labels = c("Perforant", "Schaffer", "Basal_Stratum_Oriens")),
@@ -682,14 +680,14 @@ if (file.exists(file_name_gabab)) {
   gabab_data <- read.csv(file_name_gabab)
   cat("✓ Loaded GABAB Area data from:", file_name_gabab, "\n")
   
-  # Pivot to long format
+  # Pivot all available observations to long format (no complete-case discard)
   gabab_clean <- gabab_data %>%
-    filter(complete.cases(!!!syms(ISI_cols))) %>%
     pivot_longer(
       cols = all_of(ISI_cols),
       names_to = "ISI_Time",
       values_to = "GABAB_Area"
     ) %>%
+    filter(!is.na(GABAB_Area)) %>%
     mutate(
       Genotype = as.factor(Genotype),
       Pathway = factor(Pathway, levels = c(1, 2, 3), labels = c("Perforant", "Schaffer", "Basal_Stratum_Oriens")),

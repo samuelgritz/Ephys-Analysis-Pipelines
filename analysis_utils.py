@@ -2023,25 +2023,23 @@ def get_E_I_traces(data_dir, unitary_stim_starts_dict, ISI_times_dict_mapping, m
         genotype = genotype_lookup.get(cell_id, 'Unknown')
         stim_version = stim_file_lookup.get(cell_id, 'older')
         unitary_stim_starts = unitary_stim_starts_dict[stim_version]
-        
-        # --- PATCH: Check for Theta_Burst_MCIII_new_variant_2 (Special E:I Timings) ---
-        # User specified: Ch1=[500, 600, 700], Ch2=[1500, 1600, 1700] for 300ms ISI
-        # This overrides standard older/newer lookups
         row_meta = master_df[master_df['Cell_ID'].astype(str) == str(cell_id)]
-        if not row_meta.empty:
-             theta_col = str(row_meta.iloc[0].get('Theta Burst Stim Time File Name', ''))
-             if 'Theta_Burst_MCIII_new_variant_2' in theta_col:
-                 # print(f"DEBUG: Detected Variant 2 for {cell_id}. Using special E:I timings.")
-                 unitary_stim_starts = {
-                     'channel_1': [500.0, 600.0, 700.0],
-                     'channel_2': [1500.0, 1600.0, 1700.0]
-                 }
         
         current_data_df = pd.read_pickle(os.path.join(data_dir, data_file))
         
         # Count traces extracted for this cell - use defaultdict to handle any condition
         from collections import defaultdict
         traces_extracted = defaultdict(int)
+
+        def _normalize_ei_condition(cond_raw):
+            c = str(cond_raw).strip() if cond_raw is not None else ''
+            if not c or c.lower() == 'nan':
+                return ''
+            if c.lower() == 'control':
+                return 'Control'
+            if c.lower() == 'gabazine':
+                return 'Gabazine'
+            return c
 
         for i in range(len(current_data_df)):
             stimulus_metadata = current_data_df['stimulus_metadata_dict'].iloc[i]
@@ -2053,7 +2051,9 @@ def get_E_I_traces(data_dir, unitary_stim_starts_dict, ISI_times_dict_mapping, m
                 continue
                 
             ISI_time = int(float(ISI_value))
-            condition = stimulus_metadata['condition']
+            condition = _normalize_ei_condition(stimulus_metadata.get('condition', ''))
+            if not condition:
+                continue
             
             # Initialize E_I_data_traces
             if cell_id not in E_I_data_traces:
@@ -2142,7 +2142,9 @@ def get_E_I_traces(data_dir, unitary_stim_starts_dict, ISI_times_dict_mapping, m
                         'unitary_all_traces': [] if ISI_time == 300 else None,
                         'non_unitary_average_traces': None if ISI_time == 300 else [],
                         'non_unitary_all_traces': None if ISI_time == 300 else [],
-                        'holding_potential': []
+                        'holding_potential': [],
+                        '_unitary_records': [] if ISI_time == 300 else None,
+                        '_non_unitary_records': None if ISI_time == 300 else []
                     }
                     E_I_data_traces[cell_id][ISI_time][channel][condition] = trace_dict
                 
@@ -2177,65 +2179,47 @@ def get_E_I_traces(data_dir, unitary_stim_starts_dict, ISI_times_dict_mapping, m
                             alt_starts = unitary_stim_starts_dict[alt_version].get(channel, [])
                             
                             if has_fuzzy_match(alt_starts, channel_data):
-                                # print(f"DEBUG: Auto-switching {cell_id} to '{alt_version}' protocol")
                                 unitary_stim_starts = unitary_stim_starts_dict[alt_version]
                                 stim_version = alt_version # Persist for this cell
 
+                        part_ch = partitioned_traces.get(channel, {}) if isinstance(partitioned_traces, dict) else {}
                         if isinstance(channel_data, dict):
-                            for stim_start in channel_data:
-                                # Fuzzy match check against valid starts
-                                valid_starts = unitary_stim_starts.get(channel, [])
+                            valid_starts = sorted(unitary_stim_starts.get(channel, []))
+                            for pidx, stim_start in enumerate(sorted(channel_data.keys())):
                                 is_valid_start = any(abs(s - stim_start) < 2.0 for s in valid_starts)
-                                
                                 if is_valid_start:
                                     trace = channel_data[stim_start][0]
-                                    # TRACE LENGTH FILTER: Skip traces that are too short
-                                    # Short traces (< MIN_EI_TRACE_LENGTH) cannot capture full EPSP
                                     if isinstance(trace, np.ndarray) and trace.size >= MIN_EI_TRACE_LENGTH:
-                                        all_traces.append(trace)
+                                        vm_pre = np.nan
+                                        if isinstance(part_ch, dict) and stim_start in part_ch:
+                                            pt_arr = part_ch[stim_start][0]
+                                            if isinstance(pt_arr, np.ndarray) and pt_arr.size >= 200:
+                                                vm_pre = float(np.mean(pt_arr[:200]))
+                                                holding_potentials.append(vm_pre)
+                                        all_traces.append((pidx, vm_pre, trace))
                                     elif isinstance(trace, np.ndarray) and trace.size > 0:
                                         print(f"  WARNING: {cell_id} {channel} ISI {ISI_time} - trace too short ({trace.size} samples), skipped")
 
-                    # Get holding potentials from partitioned_traces
-                    if channel in partitioned_traces:
-                        channel_data = partitioned_traces[channel]
-                        if isinstance(channel_data, dict):
-                            for stim_start in channel_data:
-                                if stim_start in unitary_stim_starts.get(channel, []):
-                                    trace = channel_data[stim_start][0]
-                                    if isinstance(trace, np.ndarray) and trace.size > 0:
-                                        baseline_voltage = np.mean(trace[:int(10 * 20000 / 1000)])
-                                        holding_potentials.append(baseline_voltage)
-
                     if all_traces:
-                        min_length = min(trace.shape[0] for trace in all_traces)
-                        all_traces = [trace[:min_length] for trace in all_traces]
-                        average_baseline = np.mean(holding_potentials) if holding_potentials else 0
-                        
-                        unitary_average = np.mean(all_traces, axis=0)
+                        average_baseline = float(np.mean(holding_potentials)) if holding_potentials else 0.0
                         traces_extracted[condition] += 1
-                        
-                        E_I_data_traces[cell_id][ISI_time][channel][condition]['unitary_all_traces'].extend(all_traces)
+                        E_I_data_traces[cell_id][ISI_time][channel][condition]['_unitary_records'].extend(all_traces)
                         E_I_data_traces[cell_id][ISI_time][channel][condition]['holding_potential'].append(average_baseline)
-                        E_I_data_traces[cell_id][ISI_time][channel][condition]['unitary_average_traces'] = unitary_average
 
                 else:  # Non-unitary traces
                     if channel in offset_trace:
                         trace = offset_trace[channel]
-                        # TRACE LENGTH FILTER: Skip traces that are too short
-                        # Short traces (< MIN_EI_TRACE_LENGTH) cannot capture full EPSP
                         if isinstance(trace, np.ndarray) and trace.size >= MIN_EI_TRACE_LENGTH:
-                            # Append trace to the accumulator without truncation
-                            E_I_data_traces[cell_id][ISI_time][channel][condition]['non_unitary_all_traces'].append(trace)
+                            vm_pre = np.nan
+                            if channel in partitioned_traces:
+                                pt_arr = partitioned_traces[channel]
+                                if isinstance(pt_arr, np.ndarray) and pt_arr.size >= 200:
+                                    vm_pre = float(np.mean(pt_arr[:200]))
+                                    E_I_data_traces[cell_id][ISI_time][channel][condition]['holding_potential'].append(vm_pre)
+                            E_I_data_traces[cell_id][ISI_time][channel][condition]['_non_unitary_records'].append((vm_pre, trace))
                             traces_extracted[condition] += 1
                         elif isinstance(trace, np.ndarray) and trace.size > 0:
                             print(f"  WARNING: {cell_id} {channel} ISI {ISI_time} - trace too short ({trace.size} samples), skipped")
-
-                    if channel in partitioned_traces:
-                        trace = partitioned_traces[channel]
-                        if isinstance(trace, np.ndarray) and trace.size > 0:
-                            baseline_voltage = np.mean(trace[:int(10 * 20000 / 1000)])
-                            E_I_data_traces[cell_id][ISI_time][channel][condition]['holding_potential'].append(baseline_voltage)
         
         # Print summary for this cell
         if traces_extracted:
@@ -2244,27 +2228,69 @@ def get_E_I_traces(data_dir, unitary_stim_starts_dict, ISI_times_dict_mapping, m
         else:
             print(f"{cell_id} ({genotype}): No traces extracted")
 
-    # Post-process: Calculate non-unitary averages after all traces are collected
+    # Post-process Pass 1: Compute unitary (ISI == 300) averages across ALL sweeps with >5 mV baseline-glitch QC
+    for cell_id in E_I_data_traces:
+        if 300 not in E_I_data_traces[cell_id]:
+            continue
+        for channel in E_I_data_traces[cell_id][300]:
+            for condition in E_I_data_traces[cell_id][300][channel]:
+                entry_d = E_I_data_traces[cell_id][300][channel][condition]
+                recs = entry_d.pop('_unitary_records', None) or []
+                entry_d.pop('_non_unitary_records', None)
+                if not recs:
+                    continue
+                med_vm_by_pulse = {}
+                for pidx in set(r[0] for r in recs):
+                    vms = [r[1] for r in recs if r[0] == pidx and not np.isnan(r[1])]
+                    if len(vms) >= 3:
+                        med_vm_by_pulse[pidx] = float(np.median(vms))
+                valid_traces = []
+                for pidx, vm_pre, tr in recs:
+                    if pidx in med_vm_by_pulse and not np.isnan(vm_pre) and abs(vm_pre - med_vm_by_pulse[pidx]) > 5.0:
+                        continue
+                    valid_traces.append(tr)
+                if valid_traces:
+                    min_length = min(tr.shape[0] for tr in valid_traces)
+                    trimmed = [tr[:min_length] for tr in valid_traces]
+                    entry_d['unitary_all_traces'] = trimmed
+                    entry_d['unitary_average_traces'] = np.mean(trimmed, axis=0)
+
+    # Post-process Pass 2: Compute non-unitary averages with >5 mV baseline-glitch QC and failed-stimulation QC
     for cell_id in E_I_data_traces:
         for ISI_time in E_I_data_traces[cell_id]:
-            if ISI_time == 300:  # Skip unitary traces, already processed
+            if ISI_time == 300:
                 continue
             for channel in E_I_data_traces[cell_id][ISI_time]:
+                # Reference unitary Gabazine peak on this channel for objective failed-stimulation QC
+                uni_gab_peak = np.nan
+                if (300 in E_I_data_traces[cell_id] and
+                        channel in E_I_data_traces[cell_id][300] and
+                        'Gabazine' in E_I_data_traces[cell_id][300][channel]):
+                    utr = E_I_data_traces[cell_id][300][channel]['Gabazine'].get('unitary_average_traces')
+                    if isinstance(utr, np.ndarray) and utr.size > 0:
+                        uni_gab_peak = float(np.max(utr))
+
                 for condition in E_I_data_traces[cell_id][ISI_time][channel]:
-                    all_traces = E_I_data_traces[cell_id][ISI_time][channel][condition].get('non_unitary_all_traces', [])
-                    holding_potentials = E_I_data_traces[cell_id][ISI_time][channel][condition].get('holding_potential', [])
-                    
-                    if all_traces and len(all_traces) > 0:
-                        # Trim all traces to the same minimum length
-                        min_length = min(trace.shape[0] for trace in all_traces if isinstance(trace, np.ndarray))
-                        trimmed_traces = [trace[:min_length] for trace in all_traces if isinstance(trace, np.ndarray)]
-                        
-                        if trimmed_traces:
-                            # Store trimmed traces back
-                            E_I_data_traces[cell_id][ISI_time][channel][condition]['non_unitary_all_traces'] = trimmed_traces
-                            # Calculate and store the average
-                            non_unitary_average = np.mean(trimmed_traces, axis=0)
-                            E_I_data_traces[cell_id][ISI_time][channel][condition]['non_unitary_average_traces'] = non_unitary_average
+                    entry_d = E_I_data_traces[cell_id][ISI_time][channel][condition]
+                    recs = entry_d.pop('_non_unitary_records', None) or []
+                    entry_d.pop('_unitary_records', None)
+                    if not recs:
+                        continue
+                    vms = [r[0] for r in recs if not np.isnan(r[0])]
+                    med_vm = float(np.median(vms)) if len(vms) >= 3 else np.nan
+                    valid_traces = []
+                    for vm_pre, tr in recs:
+                        if not np.isnan(med_vm) and not np.isnan(vm_pre) and abs(vm_pre - med_vm) > 5.0:
+                            continue
+                        # Objective failed-stimulation QC: if unitary Gabazine EPSP > 3 mV, reject train sweeps with < 1.6 mV
+                        if condition == 'Gabazine' and not np.isnan(uni_gab_peak) and uni_gab_peak > 3.0 and float(np.max(tr)) < 1.6:
+                            continue
+                        valid_traces.append(tr)
+                    if valid_traces:
+                        min_length = min(tr.shape[0] for tr in valid_traces)
+                        trimmed = [tr[:min_length] for tr in valid_traces]
+                        entry_d['non_unitary_all_traces'] = trimmed
+                        entry_d['non_unitary_average_traces'] = np.mean(trimmed, axis=0)
 
     return E_I_data_traces
 
@@ -2365,7 +2391,14 @@ def get_E_I_traces_basal(data_dir, unitary_stim_starts_dict, ISI_times_dict_mapp
                 ISI_value = stimulus_metadata['ISI']
                 if ISI_value and ISI_value != 'nan' and not pd.isna(ISI_value):
                     ISI_time = int(float(ISI_value))
-                    condition = stimulus_metadata['condition']
+                    cond_raw = stimulus_metadata.get('condition', '')
+                    condition = str(cond_raw).strip() if cond_raw is not None else ''
+                    if not condition or condition.lower() == 'nan':
+                        continue
+                    if condition.lower() == 'control':
+                        condition = 'Control'
+                    elif condition.lower() == 'gabazine':
+                        condition = 'Gabazine'
                     
                     # Initialize E_I_data_traces
                     if cell_id not in E_I_data_traces:
@@ -2395,7 +2428,9 @@ def get_E_I_traces_basal(data_dir, unitary_stim_starts_dict, ISI_times_dict_mapp
                                 'unitary_all_traces': [] if ISI_time == 300 else None,
                                 'non_unitary_average_traces': None if ISI_time == 300 else [],
                                 'non_unitary_all_traces': None if ISI_time == 300 else [],
-                                'holding_potential': []
+                                'holding_potential': [],
+                                '_unitary_records': [] if ISI_time == 300 else None,
+                                '_non_unitary_records': None if ISI_time == 300 else []
                             }
                             E_I_data_traces[cell_id][ISI_time][storage_channel][condition] = trace_dict
 
@@ -2407,50 +2442,80 @@ def get_E_I_traces_basal(data_dir, unitary_stim_starts_dict, ISI_times_dict_mapp
                         unitary_stim_starts = unitary_stim_starts_dict[stim_config]
 
                         if ISI_time == 300:  # Handle unitary traces for ISI 300
-                            for stim_start in offset_trace.get(source_channel, {}):
-                                if stim_start in unitary_stim_starts.get(source_channel, []):
-                                    trace = offset_trace[source_channel][stim_start][0]
-                                    if isinstance(trace, np.ndarray) and trace.size >= MIN_EI_TRACE_LENGTH:
-                                        all_traces.append(trace)
-
-                            for stim_start in partitioned_traces.get(source_channel, {}):
-                                if stim_start in unitary_stim_starts.get(source_channel, []):
-                                    trace = partitioned_traces[source_channel][stim_start][0]
-                                    if isinstance(trace, np.ndarray) and trace.size >= MIN_EI_TRACE_LENGTH:
-                                        baseline_voltage = np.mean(trace[:int(10 * 20000 / 1000)])
-                                        holding_potentials.append(baseline_voltage)
+                            o_ch = offset_trace.get(source_channel, {})
+                            p_ch = partitioned_traces.get(source_channel, {}) if isinstance(partitioned_traces, dict) else {}
+                            valid_starts = sorted(unitary_stim_starts.get(source_channel, []))
+                            if isinstance(o_ch, dict):
+                                for pidx, stim_start in enumerate(sorted(o_ch.keys())):
+                                    if any(abs(s - stim_start) < 2.0 for s in valid_starts):
+                                        trace = o_ch[stim_start][0]
+                                        if isinstance(trace, np.ndarray) and trace.size >= MIN_EI_TRACE_LENGTH:
+                                            vm_pre = np.nan
+                                            if isinstance(p_ch, dict) and stim_start in p_ch:
+                                                pt_arr = p_ch[stim_start][0]
+                                                if isinstance(pt_arr, np.ndarray) and pt_arr.size >= 200:
+                                                    vm_pre = float(np.mean(pt_arr[:200]))
+                                                    holding_potentials.append(vm_pre)
+                                            all_traces.append((pidx, vm_pre, trace))
 
                             if all_traces:
-                                min_length = min(trace.shape[0] for trace in all_traces)
-                                all_traces = [trace[:min_length] for trace in all_traces]
-                                average_baseline = np.mean(holding_potentials) if holding_potentials else 0
-                                
-                                E_I_data_traces[cell_id][ISI_time][storage_channel][condition]['unitary_all_traces'].extend(all_traces)
+                                average_baseline = float(np.mean(holding_potentials)) if holding_potentials else 0.0
+                                E_I_data_traces[cell_id][ISI_time][storage_channel][condition]['_unitary_records'].extend(all_traces)
                                 E_I_data_traces[cell_id][ISI_time][storage_channel][condition]['holding_potential'].append(average_baseline)
-                                unitary_average = np.mean(all_traces, axis=0)
-                                E_I_data_traces[cell_id][ISI_time][storage_channel][condition]['unitary_average_traces'] = unitary_average
 
                         else:  # Handle non-unitary traces for non-300 ISI
                             if source_channel in offset_trace:
                                 trace = offset_trace[source_channel]
                                 if isinstance(trace, np.ndarray) and trace.size >= MIN_EI_TRACE_LENGTH:
-                                    all_traces.append(trace)
+                                    vm_pre = np.nan
+                                    if source_channel in partitioned_traces:
+                                        pt_arr = partitioned_traces[source_channel]
+                                        if isinstance(pt_arr, np.ndarray) and pt_arr.size >= 200:
+                                            vm_pre = float(np.mean(pt_arr[:200]))
+                                            E_I_data_traces[cell_id][ISI_time][storage_channel][condition]['holding_potential'].append(vm_pre)
+                                    E_I_data_traces[cell_id][ISI_time][storage_channel][condition]['_non_unitary_records'].append((vm_pre, trace))
 
-                            if source_channel in partitioned_traces:
-                                trace = partitioned_traces[source_channel]
-                                if isinstance(trace, np.ndarray) and trace.size >= MIN_EI_TRACE_LENGTH:
-                                    baseline_voltage = np.mean(trace[:int(10 * 20000 / 1000)])
-                                    holding_potentials.append(baseline_voltage)
-
-                            if all_traces:
-                                min_length = min(trace.shape[0] for trace in all_traces)
-                                all_traces = [trace[:min_length] for trace in all_traces]
-                                average_baseline = np.mean(holding_potentials) if holding_potentials else 0
-
-                                E_I_data_traces[cell_id][ISI_time][storage_channel][condition]['non_unitary_all_traces'].extend(all_traces)
-                                E_I_data_traces[cell_id][ISI_time][storage_channel][condition]['holding_potential'].append(average_baseline)
-                                non_unitary_average = np.mean(all_traces, axis=0)
-                                E_I_data_traces[cell_id][ISI_time][storage_channel][condition]['non_unitary_average_traces'] = non_unitary_average
+    # Post-process Basal traces across ALL sweeps (both ISI == 300 and non-unitary ISIs) with >5 mV baseline QC
+    for cell_id in E_I_data_traces:
+        for ISI_time in E_I_data_traces[cell_id]:
+            for channel in E_I_data_traces[cell_id][ISI_time]:
+                for condition in E_I_data_traces[cell_id][ISI_time][channel]:
+                    entry_d = E_I_data_traces[cell_id][ISI_time][channel][condition]
+                    if ISI_time == 300:
+                        recs = entry_d.pop('_unitary_records', None) or []
+                        entry_d.pop('_non_unitary_records', None)
+                        if not recs:
+                            continue
+                        med_vm_by_pulse = {}
+                        for pidx in set(r[0] for r in recs):
+                            vms = [r[1] for r in recs if r[0] == pidx and not np.isnan(r[1])]
+                            if len(vms) >= 3:
+                                med_vm_by_pulse[pidx] = float(np.median(vms))
+                        valid_traces = [
+                            tr for pidx, vm_pre, tr in recs
+                            if not (pidx in med_vm_by_pulse and not np.isnan(vm_pre) and abs(vm_pre - med_vm_by_pulse[pidx]) > 5.0)
+                        ]
+                        if valid_traces:
+                            min_length = min(tr.shape[0] for tr in valid_traces)
+                            trimmed = [tr[:min_length] for tr in valid_traces]
+                            entry_d['unitary_all_traces'] = trimmed
+                            entry_d['unitary_average_traces'] = np.mean(trimmed, axis=0)
+                    else:
+                        recs = entry_d.pop('_non_unitary_records', None) or []
+                        entry_d.pop('_unitary_records', None)
+                        if not recs:
+                            continue
+                        vms = [r[0] for r in recs if not np.isnan(r[0])]
+                        med_vm = float(np.median(vms)) if len(vms) >= 3 else np.nan
+                        valid_traces = [
+                            tr for vm_pre, tr in recs
+                            if not (not np.isnan(med_vm) and not np.isnan(vm_pre) and abs(vm_pre - med_vm) > 5.0)
+                        ]
+                        if valid_traces:
+                            min_length = min(tr.shape[0] for tr in valid_traces)
+                            trimmed = [tr[:min_length] for tr in valid_traces]
+                            entry_d['non_unitary_all_traces'] = trimmed
+                            entry_d['non_unitary_average_traces'] = np.mean(trimmed, axis=0)
 
     return E_I_data_traces
 
@@ -2787,6 +2852,9 @@ def get_E_I_amplitudes_and_estimated_inhibition_traces(E_I_traces_dict, ISI_time
                                 gab_trace = np.array(gab_trace)
                             if isinstance(ctrl_trace, list):
                                 ctrl_trace = np.array(ctrl_trace)
+                            if not (isinstance(gab_trace, np.ndarray) and gab_trace.size > 0 and
+                                    isinstance(ctrl_trace, np.ndarray) and ctrl_trace.size > 0):
+                                continue
                             
                             # BUGFIX: Handle length mismatch by trimming to shorter length
                             if len(gab_trace) != len(ctrl_trace):
@@ -2799,9 +2867,20 @@ def get_E_I_amplitudes_and_estimated_inhibition_traces(E_I_traces_dict, ISI_time
                             inhibition_trace = gab_trace - ctrl_trace
                             E_I_traces_dict[cell_id][ISI][channel]['estimated_inhibition'][trace_key] = inhibition_trace
                             
-                            max_peak_raw, max_peak_idx = calculate_peak_amplitude(inhibition_trace.copy())
-                            # Inhibition should be negative in the summary plots
-                            max_peak = -max_peak_raw if not np.isnan(max_peak_raw) else np.nan
+                            # Window fast GABAA inhibition peak to [10 ms, 10 + 2*ISI + 60 ms] (0-60 ms post-last-pulse; 10-70 ms for unitary)
+                            # Prevents slow-tail drift (78-309 ms) or pre-stimulus noise (0-10 ms) from being misidentified as fast GABAA inhibition.
+                            sr_hz = 20000
+                            win_start = int(10.0 * sr_hz / 1000)
+                            win_end_ms = 70.0 if ISI == 300 else (10.0 + 2.0 * float(ISI) + 60.0)
+                            win_end = min(len(inhibition_trace), int(win_end_ms * sr_hz / 1000))
+                            if win_end > win_start:
+                                seg = inhibition_trace[win_start:win_end]
+                                rel_idx = int(np.argmax(seg))
+                                max_peak_raw = max(0.0, float(seg[rel_idx]))
+                                max_peak_idx = win_start + rel_idx
+                                max_peak = -max_peak_raw
+                            else:
+                                max_peak, max_peak_idx = np.nan, np.nan
                             
                             E_I_data_amplitudes[cell_id][ISI][channel]['estimated_inhibition'] = {
                                 'max_peak_value': max_peak,

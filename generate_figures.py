@@ -1141,8 +1141,8 @@ def plot_figure_4_Unitary_E_I_Breakdown():
         ax.set_ylim(bottom=0)
 
     # Row 5 (Panel E): Manual ylim and yticks per column
-    axs_row5[0].set_ylim(0, 1.2)
-    axs_row5[0].set_yticks([0, 0.3, 0.6, 0.9, 1.2])
+    axs_row5[0].set_ylim(0, 0.60)
+    axs_row5[0].set_yticks([0, 0.2, 0.4, 0.6])
     axs_row5[1].set_ylim(0, 0.20)
     axs_row5[1].set_yticks([0, 0.05, 0.10, 0.15, 0.20])
     axs_row5[2].set_ylim(0, 0.20)
@@ -1379,10 +1379,11 @@ def plot_figure_5_EI_frequency_dependence(output_path='paper_figures/Figure_6_EI
         ylims_inh_b.append(ylim)
         if col > 0: ax.set_ylabel('')
         
-    # Sync Y-axis for ALL pathways in Row 5 (Panel E) — fix between 0 and 1
+    # Sync Y-axis for ALL pathways in Row 5 (Panel E) with headroom for LME brackets
+    max_y_b = max(1.25, max(ax.get_ylim()[1] for ax in axs_inh_b))
     for ax in axs_inh_b:
-        ax.set_ylim(0, 1)
-        ax.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+        ax.set_ylim(0, max_y_b)
+        ax.set_yticks([0.0, 0.3, 0.6, 0.9, 1.2])
 
     # Save multiple formats
     for ext in ['.png', '.pdf', '.svg']:
@@ -1604,9 +1605,9 @@ def plot_figure_8_GIRK():
     print("\n--- Generating Figure 8: GIRK and GABAB Analysis (Restructured) ---")
     setup_publication_style()
     
-    # Data Paths
-    unitary_traces_path = 'paper_data/Plateau_data/Figure8_Unitary_Traces.pkl'
-    unitary_delta_path = 'paper_data/Plateau_data/GIRK_Unitary_GABAB_Deltas.csv'
+    # Data Paths (canonical valid Inclusion='Yes' unitary GABAB dataset)
+    unitary_traces_path = 'paper_data/gabab_analysis/Figure7_Unitary_Traces.pkl'
+    unitary_delta_path = 'paper_data/gabab_analysis/GIRK_Unitary_GABAB_Deltas.csv'
     
     baclofen_traces_path = 'paper_data/gabab_analysis/Baclofen_Vm_Example_Traces.pkl'
     baclofen_vm_path = 'paper_data/gabab_analysis/Baclofen_Vm_Change.csv'
