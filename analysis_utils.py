@@ -4399,10 +4399,14 @@ def analyze_supralinearity_peaks(plateau_traces, E_I_traces, theta_stim_protocol
                 measured_trace_nan - expected_trace
             )
             
-            # 3. Peak Calculation Per Cycle
+            # 3. Peak and AUC Calculation Per Cycle (non-overlapping cycle windows:
+            #    [start_i, start_{i+1}) for cycles 1-4; [start_5, start_5 + window_ms] for cycle 5)
             for cycle_idx, start_time in enumerate(current_cycle_starts):
                 start_idx = int(start_time / dt)
-                end_idx = min(start_idx + window_pts, len(measured_trace_nan))
+                if cycle_idx + 1 < len(current_cycle_starts):
+                    end_idx = min(int(current_cycle_starts[cycle_idx + 1] / dt), len(measured_trace_nan))
+                else:
+                    end_idx = min(start_idx + window_pts, len(measured_trace_nan))
                 
                 win_meas = measured_trace_nan[start_idx:end_idx]
                 win_exp = expected_trace[start_idx:end_idx]

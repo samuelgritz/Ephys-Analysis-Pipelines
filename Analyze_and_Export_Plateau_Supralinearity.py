@@ -148,13 +148,14 @@ if __name__ == "__main__":
     # (Previously tried to parse .dat files, but they contain waveform instructions, not just timestamps)
     # We now hardcode the standard timing for the legacy protocol.
     
-    # Timing matches the structure of Theta_Burst_MCII_old.dat (500ms delay, 10ms ISI, 110ms inter-burst)
+    # Timing matches the true Theta_Burst_MCII_old.dat protocol from Default_Metadata_old_stims_dev_080724.yaml
+    # (500ms onset, 10.3ms intra-burst ISI, 161.5ms inter-burst interval: 500.0, 661.5, 823.0, 984.5, 1146.0 ms)
     theta_old_std = [
-        500.0, 510.0, 520.0, 530.0, 540.0, 
-        649.7, 659.7, 669.7, 679.7, 689.7,
-        799.4, 809.4, 819.4, 829.4, 839.4,
-        949.1, 959.1, 969.1, 979.1, 989.1,
-        1098.8, 1108.8, 1118.8, 1128.8, 1138.8
+        500.0, 510.3, 520.6, 530.9, 541.2,
+        661.5, 671.8, 682.1, 692.4, 702.7,
+        823.0, 833.3, 843.6, 853.9, 864.2,
+        984.5, 994.8, 1005.1, 1015.4, 1025.7,
+        1146.0, 1156.3, 1166.6, 1176.9, 1187.2
     ]
     
     theta_stim_protocols['Theta_Burst_MCII_old'] = theta_old_std
